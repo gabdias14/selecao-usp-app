@@ -2,7 +2,15 @@ import { useState } from "react";
 import { api, useApi, type Me } from "../api.ts";
 import { navigate } from "../router.ts";
 import { firstName, fmtDay, fmtTime, useNow } from "../format.ts";
-import { FEELINGS, FEELING_EMOJI, FEELING_LABEL, type Feeling } from "../../../shared/constants.ts";
+import {
+  EVENT_LABEL,
+  FEELINGS,
+  FEELING_EMOJI,
+  FEELING_LABEL,
+  type EventKind,
+  type Feeling,
+} from "../../../shared/constants.ts";
+import { KindBadge } from "../components/EventTitle.tsx";
 import { Button, Card, Empty, Spinner, Title } from "../components/ui.tsx";
 import { AttendanceButtons } from "../components/Attendance.tsx";
 import { CheckinForm } from "../components/Checkin.tsx";
@@ -10,6 +18,8 @@ import { CheckinForm } from "../components/Checkin.tsx";
 interface Detail {
   training: {
     id: number;
+    kind: EventKind;
+    title: string | null;
     startsAt: string;
     location: string;
     notes: string | null;
@@ -43,9 +53,13 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
   return (
     <>
       <button className="text-sm text-navy-700 dark:text-gold-300" onClick={() => navigate("/treinos")}>
-        ← Treinos
+        ← Agenda
       </button>
-      <Card>
+      <Card className={training.kind === "jogo" ? "ring-2 ring-gold-400" : ""}>
+        <div className="mb-1">
+          <KindBadge kind={training.kind} />
+        </div>
+        {training.title && <h1 className="text-xl font-bold">{training.title}</h1>}
         <p className="text-lg font-semibold capitalize">
           {fmtDay(training.startsAt)} · {fmtTime(training.startsAt)}
         </p>
@@ -64,7 +78,7 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
               reload();
             }}
           >
-            {training.cancelled ? "Reativar treino" : "Cancelar treino"}
+            {training.cancelled ? "Reativar" : "Cancelar"} {EVENT_LABEL[training.kind].toLowerCase()}
           </Button>
         )}
       </Card>
@@ -96,7 +110,7 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
 
       {started && (
         <Card>
-          <Title>Pós-treino</Title>
+          <Title>{training.kind === "jogo" ? "Pós-jogo" : "Pós-treino"}</Title>
           {(!myCheckin || editing) && (
             <div className="mb-5">
               <CheckinForm

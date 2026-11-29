@@ -12,7 +12,17 @@ export const fmtTime = (iso: string) =>
 /** "2026-12-10" (data sem hora) → "10/12" */
 export const fmtDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
-export const firstName = (name: string, nickname?: string | null) => nickname || name.split(" ")[0]!;
+/** Dia no calendário de São Paulo, para contar "hoje", "amanhã", "em 5 dias". */
+const spDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: tz });
+
+export function untilLabel(iso: string, now: number) {
+  const days = Math.round((Date.parse(spDay(Date.parse(iso))) - Date.parse(spDay(now))) / 86_400_000);
+  if (days <= 0) return "hoje";
+  if (days === 1) return "amanhã";
+  return `em ${days} dias`;
+}
+
+export const firstName =(name: string, nickname?: string | null) => nickname || name.split(" ")[0]!;
 
 export const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 

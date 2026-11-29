@@ -47,6 +47,8 @@ export type Role = "atleta" | "tesoureiro" | "tecnico";
 export interface Me { id: number; name: string; nickname: string | null; email: string; role: Role }
 export interface TrainingRow {
   id: number;
+  kind: "treino" | "jogo" | "outro";
+  title: string | null;
   startsAt: string;
   location: string;
   notes: string | null;

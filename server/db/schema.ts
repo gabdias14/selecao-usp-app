@@ -52,6 +52,10 @@ export const trainings = pgTable(
   "trainings",
   {
     id: serial("id").primaryKey(),
+    /** treino, jogo ou outro compromisso do time (reunião, confraternização...). */
+    kind: text("kind", { enum: ["treino", "jogo", "outro"] }).notNull().default("treino"),
+    /** Ex.: "x Mackenzie — LigaUSP" num jogo, ou "Reunião de planejamento". */
+    title: text("title"),
     startsAt: ts("starts_at").notNull(),
     location: text("location").notNull().default("CEPEUSP"),
     notes: text("notes"),

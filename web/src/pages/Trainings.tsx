@@ -4,6 +4,8 @@ import { navigate } from "../router.ts";
 import { fmtDay, fmtTime } from "../format.ts";
 import { Button, Card, cx, Empty, ErrorText, Input, Spinner, Title } from "../components/ui.tsx";
 import { AttendanceButtons } from "../components/Attendance.tsx";
+import { KindBadge } from "../components/EventTitle.tsx";
+import { EVENT_EMOJI, EVENT_KINDS, EVENT_LABEL, type EventKind } from "../../../shared/constants.ts";
 
 export function Trainings() {
   const [scope, setScope] = useState<"upcoming" | "past">("upcoming");
@@ -24,7 +26,7 @@ export function Trainings() {
             </button>
           ))}
         </div>
-        <Button onClick={() => setCreating(!creating)}>{creating ? "Fechar" : "+ Treino"}</Button>
+        <Button onClick={() => setCreating(!creating)}>{creating ? "Fechar" : "+ Marcar"}</Button>
       </div>
 
       {creating && (
@@ -41,6 +43,10 @@ export function Trainings() {
       {list.data?.map((t) => (
         <Card key={t.id} className={t.cancelled ? "opacity-60" : ""}>
           <button className="mb-3 block w-full text-left" onClick={() => navigate(`/treinos/${t.id}`)}>
+            <div className="mb-1 flex items-center gap-2">
+              <KindBadge kind={t.kind} />
+              {t.title && <span className="truncate font-semibold">{t.title}</span>}
+            </div>
             <div className="flex items-baseline justify-between">
               <p className="font-semibold capitalize">
                 {fmtDay(t.startsAt)} · {fmtTime(t.startsAt)}
@@ -65,7 +71,15 @@ export function Trainings() {
   );
 }
 
+const TITLE_HINT: Record<EventKind, { label: string; placeholder: string }> = {
+  treino: { label: "Título (opcional)", placeholder: "Ex.: Físico na raia" },
+  jogo: { label: "Adversário / campeonato", placeholder: "Ex.: x Mackenzie — LigaUSP" },
+  outro: { label: "O que é", placeholder: "Ex.: Reunião de planejamento" },
+};
+
 function NewTraining({ onDone }: { onDone: () => void }) {
+  const [kind, setKind] = useState<EventKind>("treino");
+  const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("19:00");
   const [location, setLocation] = useState("CEPEUSP");
@@ -78,7 +92,7 @@ function NewTraining({ onDone }: { onDone: () => void }) {
     try {
       // Horário de Brasília (sem horário de verão desde 2019).
       const startsAt = new Date(`${date}T${time}:00-03:00`).toISOString();
-      await api("/trainings", { body: { startsAt, location, notes, repeatWeeks } });
+      await api("/trainings", { body: { kind, title, startsAt, location, notes, repeatWeeks } });
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -87,8 +101,32 @@ function NewTraining({ onDone }: { onDone: () => void }) {
 
   return (
     <Card>
-      <Title>Novo treino</Title>
+      <Title>Marcar compromisso</Title>
       <form onSubmit={submit} className="grid grid-cols-2 gap-3">
+        <div className="col-span-2 grid grid-cols-3 gap-2">
+          {EVENT_KINDS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setKind(k)}
+              className={cx(
+                "min-h-11 rounded-xl text-sm font-semibold",
+                kind === k ? "bg-navy-900 text-white dark:bg-gold-400 dark:text-navy-950" : "bg-slate-100 dark:bg-white/10",
+              )}
+            >
+              {EVENT_EMOJI[k]} {EVENT_LABEL[k]}
+            </button>
+          ))}
+        </div>
+        <Input
+          label={TITLE_HINT[kind].label}
+          placeholder={TITLE_HINT[kind].placeholder}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          required={kind !== "treino"}
+          maxLength={80}
+          className="col-span-2"
+        />
         <Input label="Dia" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
         <Input label="Hora" type="time" value={time} onChange={(e) => setTime(e.target.value)} required />
         <Input label="Local" value={location} onChange={(e) => setLocation(e.target.value)} className="col-span-2" />

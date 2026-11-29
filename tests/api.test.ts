@@ -63,6 +63,15 @@ describe("fluxo do time", () => {
     await tesoureiro("PATCH", `/api/trainings/${extraId}`, { cancelled: true }); // não atrapalha os próximos testes
   });
 
+  it("jogo aparece no filtro de próximos jogos com o adversário", async () => {
+    const inTwoWeeks = new Date(Date.now() + 14 * 86_400_000).toISOString();
+    const res = await atleta("POST", "/api/trainings", { kind: "jogo", title: "x Mackenzie — LigaUSP", startsAt: inTwoWeeks, location: "Mackenzie" });
+    expect(res.status).toBe(201);
+    const games = (await tesoureiro("GET", "/api/trainings?kind=jogo")).data;
+    expect(games).toEqual([expect.objectContaining({ kind: "jogo", title: "x Mackenzie — LigaUSP" })]);
+    expect((await atleta("POST", "/api/trainings", { kind: "festa", startsAt: inTwoWeeks })).status).toBe(400);
+  });
+
   it("comissão cria treino e atleta confirma presença", async () => {
     const startsAt = new Date(Date.now() - 3600_000).toISOString(); // começou há 1h
     const created = await tesoureiro("POST", "/api/trainings", { startsAt, location: "CEPEUSP" });

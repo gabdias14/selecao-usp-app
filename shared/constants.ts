@@ -1,7 +1,22 @@
 export const ROLES = ["atleta", "tesoureiro", "tecnico"] as const;
 export type Role = (typeof ROLES)[number];
 
-export const ATTENDANCE = ["vou", "talvez", "nao_vou"] as const;
+export const EVENT_KINDS = ["treino", "jogo", "outro"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export const EVENT_LABEL: Record<EventKind, string> = {
+  treino: "Treino",
+  jogo: "Jogo",
+  outro: "Compromisso",
+};
+
+export const EVENT_EMOJI: Record<EventKind, string> = {
+  treino: "🏋️",
+  jogo: "🤾",
+  outro: "📌",
+};
+
+export const ATTENDANCE =["vou", "talvez", "nao_vou"] as const;
 export type AttendanceStatus = (typeof ATTENDANCE)[number];
 
 /** Como o atleta se sentiu depois do treino. */

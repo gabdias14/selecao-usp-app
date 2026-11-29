@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api, useApi, type Account, type Me, type TrainingRow } from "../api.ts";
 import { navigate } from "../router.ts";
-import { brl, fmtDate, fmtDay, fmtTime, useNow } from "../format.ts";
+import { brl, fmtDate, fmtDay, fmtTime, untilLabel, useNow } from "../format.ts";
+import { KindBadge } from "../components/EventTitle.tsx";
 import { Button, Card, Empty, Spinner, StatusBadge, Title } from "../components/ui.tsx";
 import { AttendanceButtons } from "../components/Attendance.tsx";
 import { CheckinForm } from "../components/Checkin.tsx";
@@ -14,10 +15,16 @@ interface Detail {
 
 export function Home({ me }: { me: Me }) {
   const upcoming = useApi<TrainingRow[]>("/trainings");
+  const games = useApi<TrainingRow[]>("/trainings?kind=jogo");
   const past = useApi<TrainingRow[]>("/trainings?scope=past");
   const fin = useApi<MyFinance>("/finance/me");
 
   const next = upcoming.data?.find((t) => !t.cancelled);
+  const nextGame = games.data?.find((t) => !t.cancelled);
+  const refresh = () => {
+    upcoming.reload();
+    games.reload();
+  };
   // Pós-treino pendente: o último treino que já começou em que eu disse "vou".
   const now = useNow();
   const started = [...(upcoming.data ?? []), ...(past.data ?? [])]
@@ -30,22 +37,29 @@ export function Home({ me }: { me: Me }) {
 
       {fin.data && fin.data.owedCents > 0 && <PayCard fin={fin.data} onChange={fin.reload} />}
 
-      <Card>
+      {nextGame && nextGame.id !== next?.id && <NextGame game={nextGame} now={now} onChange={refresh} />}
+
+      <Card className={next?.kind === "jogo" ? "ring-2 ring-gold-400" : ""}>
         <Title
           action={
             <Button variant="ghost" onClick={() => navigate("/treinos")}>
-              Ver todos
+              Agenda
             </Button>
           }
         >
-          Próximo treino
+          Próximo compromisso
         </Title>
         {upcoming.loading ? (
           <Spinner />
         ) : next ? (
           <div className="space-y-3">
-            <button className="block text-left" onClick={() => navigate(`/treinos/${next.id}`)}>
-              <p className="text-lg font-semibold capitalize">
+            <button className="block w-full text-left" onClick={() => navigate(`/treinos/${next.id}`)}>
+              <div className="mb-1 flex items-center gap-2">
+                <KindBadge kind={next.kind} />
+                <span className="text-sm font-semibold text-navy-700 dark:text-gold-300">{untilLabel(next.startsAt, now)}</span>
+              </div>
+              {next.title && <p className="text-lg font-bold">{next.title}</p>}
+              <p className={next.title ? "font-medium capitalize" : "text-lg font-semibold capitalize"}>
                 {fmtDay(next.startsAt)} · {fmtTime(next.startsAt)}
               </p>
               <p className="text-sm text-slate-500">
@@ -53,10 +67,10 @@ export function Home({ me }: { me: Me }) {
               </p>
               {next.notes && <p className="mt-1 text-sm">{next.notes}</p>}
             </button>
-            <AttendanceButtons training={next} onChange={upcoming.reload} />
+            <AttendanceButtons training={next} onChange={refresh} />
           </div>
         ) : (
-          <Empty>Nenhum treino marcado ainda.</Empty>
+          <Empty>Nada marcado ainda. Que tal marcar o próximo treino ou jogo?</Empty>
         )}
       </Card>
 
@@ -71,6 +85,25 @@ export function Home({ me }: { me: Me }) {
         </Card>
       )}
     </>
+  );
+}
+
+/** Destaque do próximo jogo quando ele não é o compromisso mais próximo. */
+function NextGame({ game, now, onChange }: { game: TrainingRow; now: number; onChange: () => void }) {
+  return (
+    <Card className="bg-navy-900 text-white ring-0 dark:bg-navy-700">
+      <button className="mb-3 block w-full text-left" onClick={() => navigate(`/treinos/${game.id}`)}>
+        <p className="text-xs font-semibold uppercase tracking-wide text-gold-300">
+          🤾 Próximo jogo · {untilLabel(game.startsAt, now)}
+        </p>
+        <p className="mt-1 text-lg font-bold">{game.title ?? "Jogo"}</p>
+        <p className="text-sm text-white/80 capitalize">
+          {fmtDay(game.startsAt)} · {fmtTime(game.startsAt)} · {game.location}
+        </p>
+        <p className="text-sm text-white/70">{game.going} confirmados</p>
+      </button>
+      <AttendanceButtons training={game} onChange={onChange} />
+    </Card>
   );
 }
 

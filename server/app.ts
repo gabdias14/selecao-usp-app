@@ -9,7 +9,7 @@ import { endSession, hashPassword, requireAdmin, requireUser, startSession, veri
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
 import { runDaily } from "./jobs/daily.ts";
-import { ATTENDANCE, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
+import { ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
 import { pixPayload } from "../shared/pix.ts";
 import { todayInSaoPaulo } from "../shared/billing.ts";
 
@@ -110,10 +110,14 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
   // ---------- Treinos ----------
   app.get("/api/trainings", async (c) => {
     const past = c.req.query("scope") === "past";
+    const kind = z.enum(EVENT_KINDS).optional().safeParse(c.req.query("kind")).data;
     const since = new Date(Date.now() - 3 * 3600_000); // treino de agora há pouco ainda é "próximo"
+    const when = past ? lt(trainings.startsAt, since) : gte(trainings.startsAt, since);
     const list = await db
       .select({
         id: trainings.id,
+        kind: trainings.kind,
+        title: trainings.title,
         startsAt: trainings.startsAt,
         location: trainings.location,
         notes: trainings.notes,
@@ -125,7 +129,7 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       })
       .from(trainings)
       .leftJoin(attendance, eq(attendance.trainingId, trainings.id))
-      .where(past ? lt(trainings.startsAt, since) : gte(trainings.startsAt, since))
+      .where(kind ? and(when, eq(trainings.kind, kind)) : when)
       .groupBy(trainings.id)
       .orderBy(past ? desc(trainings.startsAt) : asc(trainings.startsAt))
       .limit(past ? 30 : 20);
@@ -137,6 +141,8 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
     const data = await body(
       c,
       z.object({
+        kind: z.enum(EVENT_KINDS).default("treino"),
+        title: z.string().trim().max(80).optional(),
         startsAt: z.iso.datetime({ offset: true }),
         location: z.string().trim().min(1).default("CEPEUSP"),
         notes: z.string().trim().optional(),
@@ -145,6 +151,8 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
     );
     const first = new Date(data.startsAt);
     const rows = Array.from({ length: data.repeatWeeks }, (_, i) => ({
+      kind: data.kind,
+      title: data.title || null,
       startsAt: new Date(first.getTime() + i * 7 * 86_400_000),
       location: data.location,
       notes: data.notes || null,
@@ -169,6 +177,7 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
         cancelled: z.boolean().optional(),
         notes: z.string().nullable().optional(),
         location: z.string().optional(),
+        title: z.string().trim().max(80).nullable().optional(),
       }),
     );
     await db.update(trainings).set(data).where(eq(trainings.id, id));
