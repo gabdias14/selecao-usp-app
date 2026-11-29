@@ -1,0 +1,51 @@
+export const ROLES = ["atleta", "tesoureiro", "tecnico"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ATTENDANCE = ["vou", "talvez", "nao_vou"] as const;
+export type AttendanceStatus = (typeof ATTENDANCE)[number];
+
+/** Como o atleta se sentiu depois do treino. */
+export const FEELINGS = ["otimo", "tranquilo", "cansado", "exausto", "dolorido"] as const;
+export type Feeling = (typeof FEELINGS)[number];
+
+export const FEELING_LABEL: Record<Feeling, string> = {
+  otimo: "Ótimo",
+  tranquilo: "Tranquilo",
+  cansado: "Cansado",
+  exausto: "Exausto",
+  dolorido: "Com dor",
+};
+
+export const FEELING_EMOJI: Record<Feeling, string> = {
+  otimo: "🔥",
+  tranquilo: "🙂",
+  cansado: "😮‍💨",
+  exausto: "🥵",
+  dolorido: "🤕",
+};
+
+export const LEDGER_CATEGORIES = [
+  "mensalidade",
+  "tecnico",
+  "arbitragem",
+  "inscricao",
+  "material",
+  "transporte",
+  "evento",
+  "outros",
+] as const;
+export type LedgerCategory = (typeof LEDGER_CATEGORIES)[number];
+
+export const CATEGORY_LABEL: Record<LedgerCategory, string> = {
+  mensalidade: "Mensalidade",
+  tecnico: "Comissão técnica",
+  arbitragem: "Arbitragem",
+  inscricao: "Inscrição / federação",
+  material: "Material",
+  transporte: "Transporte",
+  evento: "Evento",
+  outros: "Outros",
+};
+
+export const brl = (cents: number) =>
+  (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });

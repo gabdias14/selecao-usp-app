@@ -1,0 +1,149 @@
+import {
+  boolean,
+  date,
+  integer,
+  pgTable,
+  primaryKey,
+  serial,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  nickname: text("nickname"),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role", { enum: ["atleta", "tesoureiro", "tecnico"] }).notNull().default("atleta"),
+  /** null = usa a mensalidade padrão do time. 0 = isento. */
+  monthlyFeeCents: integer("monthly_fee_cents"),
+  /** Nome como aparece no extrato do banco, para casar o Pix recebido com o atleta. */
+  bankName: text("bank_name"),
+  phone: text("phone"),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const sessions = pgTable("sessions", {
+  id: text("id").primaryKey(), // sha256 do token do cookie
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: ts("expires_at").notNull(),
+});
+
+export const settings = pgTable("settings", {
+  id: smallint("id").primaryKey().default(1),
+  teamName: text("team_name").notNull().default("Seleção USP"),
+  pixKey: text("pix_key").notNull().default(""),
+  pixName: text("pix_name").notNull().default(""),
+  pixCity: text("pix_city").notNull().default("SAO PAULO"),
+  defaultFeeCents: integer("default_fee_cents").notNull().default(4000),
+  dueDay: smallint("due_day").notNull().default(10),
+});
+
+export const trainings = pgTable(
+  "trainings",
+  {
+    id: serial("id").primaryKey(),
+    startsAt: ts("starts_at").notNull(),
+    location: text("location").notNull().default("CEPEUSP"),
+    notes: text("notes"),
+    cancelled: boolean("cancelled").notNull().default(false),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("trainings_starts_at_idx").on(t.startsAt)],
+);
+
+export const attendance = pgTable(
+  "attendance",
+  {
+    trainingId: integer("training_id")
+      .notNull()
+      .references(() => trainings.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: text("status", { enum: ["vou", "talvez", "nao_vou"] }).notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.trainingId, t.userId] })],
+);
+
+export const checkins = pgTable(
+  "checkins",
+  {
+    trainingId: integer("training_id")
+      .notNull()
+      .references(() => trainings.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    feeling: text("feeling", {
+      enum: ["otimo", "tranquilo", "cansado", "exausto", "dolorido"],
+    }).notNull(),
+    /** Percepção de esforço (escala de Borg CR-10). */
+    effort: smallint("effort").notNull(),
+    comment: text("comment"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.trainingId, t.userId] })],
+);
+
+export const charges = pgTable(
+  "charges",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["mensalidade", "avulso"] }).notNull(),
+    /** YYYY-MM para mensalidades; null para cobranças avulsas. */
+    competence: text("competence"),
+    description: text("description").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    informedAt: ts("informed_at"),
+    cancelled: boolean("cancelled").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("charges_user_competence_uq").on(t.userId, t.kind, t.competence)],
+);
+
+export const ledger = pgTable(
+  "ledger",
+  {
+    id: serial("id").primaryKey(),
+    date: date("date", { mode: "string" }).notNull(),
+    kind: text("kind", { enum: ["entrada", "saida"] }).notNull(),
+    category: text("category").notNull(),
+    description: text("description").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    /** Atleta a quem o lançamento se refere (pagamento de mensalidade, empréstimo...). */
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    source: text("source", { enum: ["manual", "picpay"] }).notNull().default("manual"),
+    /** Impressão digital da linha do extrato, para não importar duas vezes. */
+    externalId: text("external_id").unique(),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("ledger_date_idx").on(t.date), index("ledger_user_idx").on(t.userId)],
+);
+
+export const remindersSent = pgTable(
+  "reminders_sent",
+  {
+    chargeId: integer("charge_id")
+      .notNull()
+      .references(() => charges.id, { onDelete: "cascade" }),
+    stage: text("stage").notNull(),
+    sentAt: ts("sent_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.chargeId, t.stage] })],
+);

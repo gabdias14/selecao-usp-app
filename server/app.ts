@@ -1,0 +1,495 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { Context } from "hono";
+import type { Db } from "./db/client.ts";
+import { attendance, charges, checkins, ledger, settings, trainings, users } from "./db/schema.ts";
+import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
+import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
+import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
+import { runDaily } from "./jobs/daily.ts";
+import { ATTENDANCE, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
+import { pixPayload } from "../shared/pix.ts";
+import { todayInSaoPaulo } from "../shared/billing.ts";
+
+async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
+  const json = await c.req.json().catch(() => null);
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    const msg = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new HTTPException(400, { message: msg });
+  }
+  return parsed.data;
+}
+
+const idParam = (c: Context) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) throw new HTTPException(400, { message: "id inválido" });
+  return id;
+};
+
+const cents = z.number().int().nonnegative();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const publicUser = {
+  id: users.id,
+  name: users.name,
+  nickname: users.nickname,
+  role: users.role,
+  active: users.active,
+};
+
+export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
+  const inviteCode = opts.inviteCode ?? process.env.INVITE_CODE ?? "selecao";
+  const app = new Hono<AppEnv>();
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    console.error(err);
+    return c.json({ error: "Erro inesperado" }, 500);
+  });
+
+  app.use("/api/*", async (c, next) => {
+    c.set("db", db);
+    await next();
+  });
+
+  app.get("/api/health", (c) => c.json({ ok: true }));
+
+  // ---------- Conta ----------
+  app.post("/api/auth/register", async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        name: z.string().trim().min(2),
+        email: z.email().transform((e) => e.toLowerCase()),
+        password: z.string().min(6),
+        inviteCode: z.string(),
+      }),
+    );
+    if (data.inviteCode.trim() !== inviteCode) throw new HTTPException(403, { message: "Código do time incorreto" });
+    const [{ count }] = (await db.select({ count: sql<number>`count(*)::int` }).from(users)) as [{ count: number }];
+    const [user] = await db
+      .insert(users)
+      .values({
+        name: data.name,
+        email: data.email,
+        passwordHash: await hashPassword(data.password),
+        // Quem cria o time é o primeiro tesoureiro.
+        role: Number(count) === 0 ? "tesoureiro" : "atleta",
+      })
+      .onConflictDoNothing()
+      .returning({ id: users.id });
+    if (!user) throw new HTTPException(409, { message: "Esse e-mail já tem conta" });
+    await generateMonthlyCharges(db);
+    await startSession(c, db, user.id);
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post("/api/auth/login", async (c) => {
+    const data = await body(c, z.object({ email: z.string().transform((e) => e.trim().toLowerCase()), password: z.string() }));
+    const [user] = await db.select().from(users).where(eq(users.email, data.email));
+    if (!user || !user.active || !(await verifyPassword(data.password, user.passwordHash))) {
+      throw new HTTPException(401, { message: "E-mail ou senha incorretos" });
+    }
+    await startSession(c, db, user.id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/auth/logout", async (c) => {
+    await endSession(c, db);
+    return c.json({ ok: true });
+  });
+
+  // Tudo abaixo exige login.
+  app.use("/api/*", requireUser);
+
+  app.get("/api/me", (c) => c.json(c.get("user")));
+
+  // ---------- Treinos ----------
+  app.get("/api/trainings", async (c) => {
+    const past = c.req.query("scope") === "past";
+    const since = new Date(Date.now() - 3 * 3600_000); // treino de agora há pouco ainda é "próximo"
+    const list = await db
+      .select({
+        id: trainings.id,
+        startsAt: trainings.startsAt,
+        location: trainings.location,
+        notes: trainings.notes,
+        cancelled: trainings.cancelled,
+        going: sql<number>`count(*) filter (where ${attendance.status} = 'vou')::int`,
+        maybe: sql<number>`count(*) filter (where ${attendance.status} = 'talvez')::int`,
+        notGoing: sql<number>`count(*) filter (where ${attendance.status} = 'nao_vou')::int`,
+        mine: sql<string | null>`max(case when ${attendance.userId} = ${c.get("user").id} then ${attendance.status} end)`,
+      })
+      .from(trainings)
+      .leftJoin(attendance, eq(attendance.trainingId, trainings.id))
+      .where(past ? lt(trainings.startsAt, since) : gte(trainings.startsAt, since))
+      .groupBy(trainings.id)
+      .orderBy(past ? desc(trainings.startsAt) : asc(trainings.startsAt))
+      .limit(past ? 30 : 20);
+    return c.json(list);
+  });
+
+  app.post("/api/trainings", requireAdmin, async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        startsAt: z.iso.datetime({ offset: true }),
+        location: z.string().trim().min(1).default("CEPEUSP"),
+        notes: z.string().trim().optional(),
+        repeatWeeks: z.number().int().min(1).max(26).default(1),
+      }),
+    );
+    const first = new Date(data.startsAt);
+    const rows = Array.from({ length: data.repeatWeeks }, (_, i) => ({
+      startsAt: new Date(first.getTime() + i * 7 * 86_400_000),
+      location: data.location,
+      notes: data.notes || null,
+      createdBy: c.get("user").id,
+    }));
+    const created = await db.insert(trainings).values(rows).returning({ id: trainings.id });
+    return c.json(created, 201);
+  });
+
+  app.patch("/api/trainings/:id", requireAdmin, async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        cancelled: z.boolean().optional(),
+        notes: z.string().nullable().optional(),
+        location: z.string().optional(),
+      }),
+    );
+    await db.update(trainings).set(data).where(eq(trainings.id, idParam(c)));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/trainings/:id", async (c) => {
+    const id = idParam(c);
+    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
+    if (!training) throw new HTTPException(404, { message: "Treino não encontrado" });
+    const [presence, feelings] = await Promise.all([
+      db
+        .select({ userId: users.id, name: users.name, nickname: users.nickname, status: attendance.status })
+        .from(attendance)
+        .innerJoin(users, eq(users.id, attendance.userId))
+        .where(eq(attendance.trainingId, id))
+        .orderBy(asc(users.name)),
+      db
+        .select({
+          userId: users.id,
+          name: users.name,
+          nickname: users.nickname,
+          feeling: checkins.feeling,
+          effort: checkins.effort,
+          comment: checkins.comment,
+        })
+        .from(checkins)
+        .innerJoin(users, eq(users.id, checkins.userId))
+        .where(eq(checkins.trainingId, id))
+        .orderBy(asc(users.name)),
+    ]);
+    const avgEffort = feelings.length ? feelings.reduce((s, f) => s + f.effort, 0) / feelings.length : null;
+    return c.json({ training, presence, checkins: feelings, avgEffort });
+  });
+
+  app.put("/api/trainings/:id/attendance", async (c) => {
+    const { status } = await body(c, z.object({ status: z.enum(ATTENDANCE) }));
+    const id = idParam(c);
+    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
+    if (!training || training.cancelled) throw new HTTPException(404, { message: "Treino indisponível" });
+    await db
+      .insert(attendance)
+      .values({ trainingId: id, userId: c.get("user").id, status })
+      .onConflictDoUpdate({
+        target: [attendance.trainingId, attendance.userId],
+        set: { status, updatedAt: new Date() },
+      });
+    return c.json({ ok: true });
+  });
+
+  app.put("/api/trainings/:id/checkin", async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        feeling: z.enum(FEELINGS),
+        effort: z.number().int().min(0).max(10),
+        comment: z.string().trim().max(500).optional(),
+      }),
+    );
+    const id = idParam(c);
+    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
+    if (!training) throw new HTTPException(404, { message: "Treino não encontrado" });
+    if (training.startsAt.getTime() > Date.now()) {
+      throw new HTTPException(400, { message: "O pós-treino abre quando o treino começa" });
+    }
+    const values = { feeling: data.feeling, effort: data.effort, comment: data.comment || null };
+    await db
+      .insert(checkins)
+      .values({ trainingId: id, userId: c.get("user").id, ...values })
+      .onConflictDoUpdate({ target: [checkins.trainingId, checkins.userId], set: values });
+    return c.json({ ok: true });
+  });
+
+  // ---------- Atletas ----------
+  app.get("/api/athletes", async (c) => {
+    const admin = c.get("user").role !== "atleta";
+    const list = await db
+      .select({
+        ...publicUser,
+        monthlyFeeCents: users.monthlyFeeCents,
+        ...(admin ? { email: users.email, phone: users.phone, bankName: users.bankName } : {}),
+      })
+      .from(users)
+      .orderBy(asc(users.name));
+    return c.json(list);
+  });
+
+  app.patch("/api/athletes/:id", requireAdmin, async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        role: z.enum(["atleta", "tesoureiro", "tecnico"]).optional(),
+        monthlyFeeCents: cents.nullable().optional(),
+        bankName: z.string().trim().nullable().optional(),
+        phone: z.string().trim().nullable().optional(),
+        nickname: z.string().trim().nullable().optional(),
+        active: z.boolean().optional(),
+      }),
+    );
+    await db.update(users).set(data).where(eq(users.id, idParam(c)));
+    return c.json({ ok: true });
+  });
+
+  app.patch("/api/me", async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        nickname: z.string().trim().max(30).nullable().optional(),
+        phone: z.string().trim().max(20).nullable().optional(),
+      }),
+    );
+    await db.update(users).set(data).where(eq(users.id, c.get("user").id));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Financeiro (todos veem tudo) ----------
+  app.get("/api/finance/me", async (c) => {
+    const user = c.get("user");
+    const [cfg, account] = await Promise.all([getSettings(db), accountFor(db, user.id)]);
+    const pix =
+      cfg.pixKey && account.owedCents > 0
+        ? pixPayload({
+            key: cfg.pixKey,
+            name: cfg.pixName || cfg.teamName,
+            city: cfg.pixCity,
+            amountCents: account.owedCents,
+            txid: `SEL${user.id}`,
+            message: `Mensalidade ${user.name.split(" ")[0]}`,
+          })
+        : null;
+    return c.json({ ...account, pix, pixKey: cfg.pixKey, today: todayInSaoPaulo() });
+  });
+
+  app.get("/api/finance/overview", async (c) => {
+    const year = c.req.query("year") ?? todayInSaoPaulo().slice(0, 4);
+    const [people, accounts, totals] = await Promise.all([
+      db.select(publicUser).from(users).orderBy(asc(users.name)),
+      accountsForAll(db),
+      db
+        .select({
+          kind: ledger.kind,
+          total: sql<number>`coalesce(sum(${ledger.amountCents}), 0)::int`,
+        })
+        .from(ledger)
+        .groupBy(ledger.kind),
+    ]);
+    const income = Number(totals.find((t) => t.kind === "entrada")?.total ?? 0);
+    const expense = Number(totals.find((t) => t.kind === "saida")?.total ?? 0);
+    const athletes = people.map((p) => {
+      const acc = accounts.get(p.id);
+      const months: Record<string, string> = {};
+      for (const item of acc?.items ?? []) {
+        const comp = item.charge.competence;
+        if (item.charge.kind === "mensalidade" && comp?.startsWith(year)) months[comp.slice(5)] = item.status;
+      }
+      return {
+        ...p,
+        months,
+        paidCents: acc?.paidCents ?? 0,
+        owedCents: acc?.owedCents ?? 0,
+        creditCents: acc?.creditCents ?? 0,
+        overdueCount: acc?.overdueCount ?? 0,
+      };
+    });
+    return c.json({ year, athletes, balanceCents: income - expense, incomeCents: income, expenseCents: expense });
+  });
+
+  app.get("/api/athletes/:id/account", async (c) => {
+    const id = idParam(c);
+    const [person] = await db.select(publicUser).from(users).where(eq(users.id, id));
+    if (!person) throw new HTTPException(404, { message: "Atleta não encontrado" });
+    const [account, payments] = await Promise.all([
+      accountFor(db, id),
+      db
+        .select()
+        .from(ledger)
+        .where(and(eq(ledger.userId, id), eq(ledger.category, "mensalidade")))
+        .orderBy(desc(ledger.date)),
+    ]);
+    return c.json({ person, ...account, payments });
+  });
+
+  app.post("/api/charges/:id/inform", async (c) => {
+    const id = idParam(c);
+    const [charge] = await db.select().from(charges).where(eq(charges.id, id));
+    if (!charge || charge.userId !== c.get("user").id) throw new HTTPException(404, { message: "Cobrança não encontrada" });
+    await db.update(charges).set({ informedAt: new Date() }).where(eq(charges.id, id));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/charges", requireAdmin, async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        userIds: z.array(z.number().int()).min(1),
+        description: z.string().trim().min(2),
+        amountCents: cents.min(1),
+        dueDate: isoDate,
+      }),
+    );
+    await db.insert(charges).values(
+      data.userIds.map((userId) => ({
+        userId,
+        kind: "avulso" as const,
+        competence: null,
+        description: data.description,
+        amountCents: data.amountCents,
+        dueDate: data.dueDate,
+      })),
+    );
+    return c.json({ ok: true }, 201);
+  });
+
+  app.patch("/api/charges/:id", requireAdmin, async (c) => {
+    const data = await body(c, z.object({ cancelled: z.boolean().optional(), amountCents: cents.optional() }));
+    await db.update(charges).set(data).where(eq(charges.id, idParam(c)));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Caixa ----------
+  app.get("/api/ledger", async (c) => {
+    const list = await db
+      .select({
+        id: ledger.id,
+        date: ledger.date,
+        kind: ledger.kind,
+        category: ledger.category,
+        description: ledger.description,
+        amountCents: ledger.amountCents,
+        source: ledger.source,
+        userId: ledger.userId,
+        userName: users.name,
+      })
+      .from(ledger)
+      .leftJoin(users, eq(users.id, ledger.userId))
+      .orderBy(desc(ledger.date), desc(ledger.id))
+      .limit(500);
+    return c.json(list);
+  });
+
+  const ledgerInput = z.object({
+    date: isoDate,
+    kind: z.enum(["entrada", "saida"]),
+    category: z.enum(LEDGER_CATEGORIES),
+    description: z.string().trim().min(1),
+    amountCents: cents.min(1),
+    userId: z.number().int().nullable().optional(),
+  });
+
+  app.post("/api/ledger", requireAdmin, async (c) => {
+    const data = await body(c, ledgerInput);
+    if (data.category === "mensalidade" && (!data.userId || data.kind !== "entrada")) {
+      throw new HTTPException(400, { message: "Mensalidade precisa ser uma entrada ligada a um atleta" });
+    }
+    const [row] = await db
+      .insert(ledger)
+      .values({ ...data, userId: data.userId ?? null, createdBy: c.get("user").id })
+      .returning({ id: ledger.id });
+    return c.json(row, 201);
+  });
+
+  app.delete("/api/ledger/:id", requireAdmin, async (c) => {
+    await db.delete(ledger).where(eq(ledger.id, idParam(c)));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Importar extrato PicPay ----------
+  app.post("/api/import/picpay/preview", requireAdmin, async (c) => {
+    const { csv } = await body(c, z.object({ csv: z.string().min(10) }));
+    let rows;
+    try {
+      rows = parsePicPayCsv(csv);
+    } catch (e) {
+      throw new HTTPException(400, { message: (e as Error).message });
+    }
+    const [athletes, existing, me] = await Promise.all([
+      db.select({ id: users.id, name: users.name, bankName: users.bankName }).from(users),
+      db.select({ externalId: ledger.externalId }).from(ledger).where(eq(ledger.source, "picpay")),
+      db.select({ name: users.name }).from(users).where(eq(users.id, c.get("user").id)),
+    ]);
+    const known = new Set(existing.map((e) => e.externalId));
+    const ctx = { athletes, ownerName: me[0]?.name ?? "" };
+    return c.json(
+      rows.map((row) => ({
+        ...row,
+        alreadyImported: known.has(row.externalId),
+        suggestion: classifyTransaction(row, ctx),
+      })),
+    );
+  });
+
+  app.post("/api/import/picpay/commit", requireAdmin, async (c) => {
+    const { rows } = await body(
+      c,
+      z.object({
+        rows: z.array(
+          ledgerInput.extend({ externalId: z.string().startsWith("picpay:") }),
+        ),
+      }),
+    );
+    if (rows.length === 0) return c.json({ imported: 0 });
+    const inserted = await db
+      .insert(ledger)
+      .values(rows.map((r) => ({ ...r, userId: r.userId ?? null, source: "picpay" as const, createdBy: c.get("user").id })))
+      .onConflictDoNothing()
+      .returning({ id: ledger.id });
+    return c.json({ imported: inserted.length });
+  });
+
+  // ---------- Configurações ----------
+  app.get("/api/settings", async (c) => c.json(await getSettings(db)));
+
+  app.put("/api/settings", requireAdmin, async (c) => {
+    const data = await body(
+      c,
+      z.object({
+        teamName: z.string().trim().min(1),
+        pixKey: z.string().trim(),
+        pixName: z.string().trim(),
+        pixCity: z.string().trim().min(1),
+        defaultFeeCents: cents,
+        dueDay: z.number().int().min(1).max(28),
+      }),
+    );
+    await getSettings(db);
+    await db.update(settings).set(data).where(eq(settings.id, 1));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/jobs/daily", requireAdmin, async (c) => c.json(await runDaily(db)));
+
+  return app;
+}

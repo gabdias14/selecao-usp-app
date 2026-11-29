@@ -1,0 +1,100 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openDb, type Db } from "../server/db/client.ts";
+import { createApp } from "../server/app.ts";
+
+let db: Db;
+let close: () => Promise<void>;
+let app: ReturnType<typeof createApp>;
+
+beforeAll(async () => {
+  ({ db, close } = await openDb("memory://"));
+  app = createApp(db, { inviteCode: "time" });
+});
+afterAll(() => close());
+
+/** Cliente mínimo que guarda o cookie de sessão de cada pessoa. */
+function client() {
+  let cookie = "";
+  return async (method: string, path: string, json?: unknown) => {
+    const res = await app.request(path, {
+      method,
+      headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+      body: json === undefined ? undefined : JSON.stringify(json),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set) cookie = set.split(";")[0]!;
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    return { status: res.status, data };
+  };
+}
+
+describe("fluxo do time", () => {
+  const tesoureiro = client();
+  const atleta = client();
+  const intruso = client();
+  let atletaId = 0;
+  let trainingId = 0;
+
+  it("cadastro exige o código do time; o primeiro vira tesoureiro", async () => {
+    expect((await intruso("POST", "/api/auth/register", { name: "X Y", email: "x@x.com", password: "123456", inviteCode: "errado" })).status).toBe(403);
+    expect((await tesoureiro("POST", "/api/auth/register", { name: "Ana Tesoureira", email: "ana@x.com", password: "123456", inviteCode: "time" })).status).toBe(201);
+    expect((await atleta("POST", "/api/auth/register", { name: "Bruno Atleta", email: "bruno@x.com", password: "123456", inviteCode: "time" })).status).toBe(201);
+    expect((await tesoureiro("GET", "/api/me")).data.role).toBe("tesoureiro");
+    const me = (await atleta("GET", "/api/me")).data;
+    expect(me.role).toBe("atleta");
+    atletaId = me.id;
+  });
+
+  it("sem login não vê nada", async () => {
+    expect((await intruso("GET", "/api/finance/overview")).status).toBe(401);
+  });
+
+  it("atleta não cria treino; comissão cria e atleta confirma presença", async () => {
+    const startsAt = new Date(Date.now() - 3600_000).toISOString(); // começou há 1h
+    expect((await atleta("POST", "/api/trainings", { startsAt })).status).toBe(403);
+    const created = await tesoureiro("POST", "/api/trainings", { startsAt, location: "CEPEUSP" });
+    trainingId = created.data[0].id;
+    expect((await atleta("PUT", `/api/trainings/${trainingId}/attendance`, { status: "vou" })).status).toBe(200);
+    const list = (await tesoureiro("GET", "/api/trainings")).data;
+    expect(list[0]).toMatchObject({ going: 1 });
+  });
+
+  it("pós-treino é visível para todo mundo", async () => {
+    expect((await atleta("PUT", `/api/trainings/${trainingId}/checkin`, { feeling: "cansado", effort: 8, comment: "puxado" })).status).toBe(200);
+    const detail = (await tesoureiro("GET", `/api/trainings/${trainingId}`)).data;
+    expect(detail.checkins).toEqual([expect.objectContaining({ name: "Bruno Atleta", feeling: "cansado", effort: 8 })]);
+    expect(detail.avgEffort).toBe(8);
+  });
+
+  it("mensalidade gerada automaticamente, paga e transparente", async () => {
+    await tesoureiro("PUT", "/api/settings", { teamName: "Seleção USP", pixKey: "time@x.com", pixName: "Ana", pixCity: "Sao Paulo", defaultFeeCents: 3500, dueDay: 10 });
+    await tesoureiro("PATCH", `/api/athletes/${atletaId}`, { monthlyFeeCents: 3500 });
+    const before = (await atleta("GET", "/api/finance/me")).data;
+    expect(before.items).toHaveLength(1);
+    expect(before.owedCents).toBe(4000); // gerada no cadastro, com o padrão de antes
+    expect(before.pix).toMatch(/^000201/);
+
+    expect((await atleta("POST", "/api/ledger", { date: "2026-11-01", kind: "entrada", category: "mensalidade", description: "x", amountCents: 4000, userId: atletaId })).status).toBe(403);
+    expect((await tesoureiro("POST", "/api/ledger", { date: "2026-11-01", kind: "entrada", category: "mensalidade", description: "Pix", amountCents: 4000, userId: atletaId })).status).toBe(201);
+
+    const after = (await atleta("GET", "/api/finance/me")).data;
+    expect(after.owedCents).toBe(0);
+    expect(after.pix).toBeNull();
+
+    const overview = (await atleta("GET", "/api/finance/overview")).data;
+    const bruno = overview.athletes.find((a: { id: number }) => a.id === atletaId);
+    expect(Object.values(bruno.months)).toEqual(["paga"]);
+    expect(overview.balanceCents).toBe(4000);
+  });
+
+  it("importação PicPay não duplica", async () => {
+    const csv = 'data,hora,tipo,"origem / destino",valor,"forma de pagamento"\n2026-10-19,12:35,"Pix enviado","FULANO","\u2212R$ 400,00","Com saldo"';
+    const preview = (await tesoureiro("POST", "/api/import/picpay/preview", { csv })).data;
+    expect(preview[0].suggestion.action).toBeDefined();
+    const row = { externalId: preview[0].externalId, date: "2026-10-19", kind: "saida", category: "tecnico", description: "Técnico", amountCents: 40000 };
+    expect((await tesoureiro("POST", "/api/import/picpay/commit", { rows: [row] })).data.imported).toBe(1);
+    expect((await tesoureiro("POST", "/api/import/picpay/commit", { rows: [row] })).data.imported).toBe(0);
+    const again = (await tesoureiro("POST", "/api/import/picpay/preview", { csv })).data;
+    expect(again[0].alreadyImported).toBe(true);
+  });
+});
