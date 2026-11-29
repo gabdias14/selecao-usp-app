@@ -8,7 +8,15 @@ import { AttendanceButtons } from "../components/Attendance.tsx";
 import { CheckinForm } from "../components/Checkin.tsx";
 
 interface Detail {
-  training: { id: number; startsAt: string; location: string; notes: string | null; cancelled: boolean };
+  training: {
+    id: number;
+    startsAt: string;
+    location: string;
+    notes: string | null;
+    cancelled: boolean;
+    createdBy: number | null;
+    creatorName: string | null;
+  };
   presence: { userId: number; name: string; nickname: string | null; status: "vou" | "talvez" | "nao_vou" }[];
   checkins: { userId: number; name: string; nickname: string | null; feeling: Feeling; effort: number; comment: string | null }[];
   avgEffort: number | null;
@@ -41,10 +49,13 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
         <p className="text-lg font-semibold capitalize">
           {fmtDay(training.startsAt)} · {fmtTime(training.startsAt)}
         </p>
-        <p className="mb-3 text-sm text-slate-500">{training.location}</p>
+        <p className="mb-3 text-sm text-slate-500">
+          {training.location}
+          {training.creatorName && ` · marcado por ${training.creatorName.split(" ")[0]}`}
+        </p>
         {training.notes && <p className="mb-3 text-sm">{training.notes}</p>}
         {!started && <AttendanceButtons training={{ id, mine, cancelled: training.cancelled }} onChange={reload} />}
-        {me.role !== "atleta" && !started && (
+        {(me.role !== "atleta" || training.createdBy === me.id) && !started && (
           <Button
             variant="ghost"
             className="mt-2 w-full"

@@ -2,7 +2,7 @@
 
 Um app só para todo o time da Seleção USP:
 
-- **Treinos:** a comissão marca os treinos (pode repetir toda semana) e cada atleta responde *Vou / Talvez / Não vou*. Todo mundo vê quem vai.
+- **Treinos:** qualquer atleta ou a comissão marca treinos (pode repetir toda semana) e cada um responde *Vou / Talvez / Não vou*. Todo mundo vê quem vai e quem marcou. Só quem marcou ou a comissão cancela.
 - **Pós-treino:** depois do treino, cada atleta conta como saiu (🔥 ótimo, 🙂 tranquilo, 😮‍💨 cansado, 🥵 exausto, 🤕 com dor), dá uma nota de esforço de 0 a 10 e pode comentar. O time inteiro vê as respostas e o esforço médio.
 - **Mensalidade:** gerada automaticamente todo mês para cada atleta ativo. O atleta vê quanto deve, paga com Pix (QR code ou copia e cola, com o valor certo) e toca em "Já paguei". A tesouraria confirma.
 - **Cobrança automática:** o app avisa 3 dias antes, no dia do vencimento, 1 dia depois e toda semana enquanto estiver atrasado. O aviso aparece no app e, se o Resend estiver configurado, vai por e-mail. A comissão também tem o botão "Cobrar no WhatsApp".
@@ -18,8 +18,8 @@ O status de cada mês **não é gravado**. Ele é calculado a partir do saldo de
 
 Papéis:
 
-- **tesoureiro** e **técnico** administram: criam treinos, lançam no caixa, confirmam pagamentos e editam atletas.
-- **atleta** responde presença e pós-treino, paga e vê tudo.
+- **tesoureiro** e **técnico** administram: lançam no caixa, confirmam pagamentos, editam atletas e podem cancelar qualquer treino.
+- **atleta** marca treinos, responde presença e pós-treino, paga e vê tudo.
 - O **primeiro cadastro vira tesoureiro.**
 
 ## Stack

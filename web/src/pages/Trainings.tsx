@@ -1,15 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { api, useApi, type Me, type TrainingRow } from "../api.ts";
+import { api, useApi, type TrainingRow } from "../api.ts";
 import { navigate } from "../router.ts";
 import { fmtDay, fmtTime } from "../format.ts";
 import { Button, Card, cx, Empty, ErrorText, Input, Spinner, Title } from "../components/ui.tsx";
 import { AttendanceButtons } from "../components/Attendance.tsx";
 
-export function Trainings({ me }: { me: Me }) {
+export function Trainings() {
   const [scope, setScope] = useState<"upcoming" | "past">("upcoming");
   const list = useApi<TrainingRow[]>(scope === "past" ? "/trainings?scope=past" : "/trainings");
   const [creating, setCreating] = useState(false);
-  const admin = me.role !== "atleta";
 
   return (
     <>
@@ -25,7 +24,7 @@ export function Trainings({ me }: { me: Me }) {
             </button>
           ))}
         </div>
-        {admin && <Button onClick={() => setCreating(!creating)}>{creating ? "Fechar" : "+ Treino"}</Button>}
+        <Button onClick={() => setCreating(!creating)}>{creating ? "Fechar" : "+ Treino"}</Button>
       </div>
 
       {creating && (

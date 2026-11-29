@@ -132,7 +132,8 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
     return c.json(list);
   });
 
-  app.post("/api/trainings", requireAdmin, async (c) => {
+  // Qualquer atleta pode marcar treino (ex.: treino extra, físico em grupo).
+  app.post("/api/trainings", async (c) => {
     const data = await body(
       c,
       z.object({
@@ -153,7 +154,15 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
     return c.json(created, 201);
   });
 
-  app.patch("/api/trainings/:id", requireAdmin, async (c) => {
+  // Editar/cancelar: quem criou o treino ou a comissão.
+  app.patch("/api/trainings/:id", async (c) => {
+    const id = idParam(c);
+    const user = c.get("user");
+    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
+    if (!training) throw new HTTPException(404, { message: "Treino não encontrado" });
+    if (user.role === "atleta" && training.createdBy !== user.id) {
+      throw new HTTPException(403, { message: "Só quem marcou o treino ou a comissão pode alterar" });
+    }
     const data = await body(
       c,
       z.object({
@@ -162,14 +171,19 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
         location: z.string().optional(),
       }),
     );
-    await db.update(trainings).set(data).where(eq(trainings.id, idParam(c)));
+    await db.update(trainings).set(data).where(eq(trainings.id, id));
     return c.json({ ok: true });
   });
 
   app.get("/api/trainings/:id", async (c) => {
     const id = idParam(c);
-    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
-    if (!training) throw new HTTPException(404, { message: "Treino não encontrado" });
+    const [row] = await db
+      .select({ training: trainings, creatorName: users.name })
+      .from(trainings)
+      .leftJoin(users, eq(users.id, trainings.createdBy))
+      .where(eq(trainings.id, id));
+    if (!row) throw new HTTPException(404, { message: "Treino não encontrado" });
+    const training = { ...row.training, creatorName: row.creatorName };
     const [presence, feelings] = await Promise.all([
       db
         .select({ userId: users.id, name: users.name, nickname: users.nickname, status: attendance.status })

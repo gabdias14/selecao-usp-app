@@ -36,7 +36,7 @@ export function App() {
   const athlete = path.match(/^\/atletas\/(\d+)$/);
   if (training) page = <TrainingDetail id={Number(training[1])} me={user} />;
   else if (athlete) page = <AthleteAccount id={Number(athlete[1])} me={user} />;
-  else if (path.startsWith("/treinos")) page = <Trainings me={user} />;
+  else if (path.startsWith("/treinos")) page = <Trainings />;
   else if (path.startsWith("/financeiro")) page = <Finance me={user} />;
   else if (path.startsWith("/perfil")) page = <Admin me={user} onLogout={reload} />;
   else page = <Home me={user} />;

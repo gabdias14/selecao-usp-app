@@ -49,9 +49,22 @@ describe("fluxo do time", () => {
     expect((await intruso("GET", "/api/finance/overview")).status).toBe(401);
   });
 
-  it("atleta não cria treino; comissão cria e atleta confirma presença", async () => {
+  it("atleta marca treino e só ele ou a comissão cancelam", async () => {
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const extra = await atleta("POST", "/api/trainings", { startsAt: future, location: "Raia", notes: "Físico extra" });
+    expect(extra.status).toBe(201);
+    const extraId = extra.data[0].id;
+    const outro = client();
+    await outro("POST", "/api/auth/register", { name: "Caio Outro", email: "caio@x.com", password: "123456", inviteCode: "time" });
+    expect((await outro("PATCH", `/api/trainings/${extraId}`, { cancelled: true })).status).toBe(403);
+    expect((await atleta("PATCH", `/api/trainings/${extraId}`, { cancelled: true })).status).toBe(200);
+    expect((await tesoureiro("PATCH", `/api/trainings/${extraId}`, { cancelled: false })).status).toBe(200);
+    expect((await tesoureiro("GET", `/api/trainings/${extraId}`)).data.training.creatorName).toBe("Bruno Atleta");
+    await tesoureiro("PATCH", `/api/trainings/${extraId}`, { cancelled: true }); // não atrapalha os próximos testes
+  });
+
+  it("comissão cria treino e atleta confirma presença", async () => {
     const startsAt = new Date(Date.now() - 3600_000).toISOString(); // começou há 1h
-    expect((await atleta("POST", "/api/trainings", { startsAt })).status).toBe(403);
     const created = await tesoureiro("POST", "/api/trainings", { startsAt, location: "CEPEUSP" });
     trainingId = created.data[0].id;
     expect((await atleta("PUT", `/api/trainings/${trainingId}/attendance`, { status: "vou" })).status).toBe(200);
