@@ -61,8 +61,42 @@ export const trainings = pgTable(
     notes: text("notes"),
     cancelled: boolean("cancelled").notNull().default(false),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** Quem leva os coletes para lavar depois deste treino. */
+    vestWasherId: integer("vest_washer_id").references(() => users.id, { onDelete: "set null" }),
   },
   (t) => [index("trainings_starts_at_idx").on(t.startsAt)],
+);
+
+/** Patrimônio do time: bolas, coletes, uniformes, equipamentos. */
+export const assets = pgTable("assets", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  category: text("category", { enum: ["bola", "colete", "uniforme", "equipamento", "outro"] }).notNull(),
+  quantity: integer("quantity").notNull().default(1),
+  purchasedAt: date("purchased_at", { mode: "string" }),
+  priceCents: integer("price_cents"),
+  /** null = guardado no depósito / CEPEUSP. */
+  holderId: integer("holder_id").references(() => users.id, { onDelete: "set null" }),
+  status: text("status", { enum: ["em_uso", "desgastado", "perdido", "baixado"] }).notNull().default("em_uso"),
+  notes: text("notes"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Histórico de "com quem está": cada troca de mãos vira uma linha. */
+export const assetMoves = pgTable(
+  "asset_moves",
+  {
+    id: serial("id").primaryKey(),
+    assetId: integer("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    toUserId: integer("to_user_id").references(() => users.id, { onDelete: "set null" }),
+    note: text("note"),
+    movedBy: integer("moved_by").references(() => users.id, { onDelete: "set null" }),
+    movedAt: ts("moved_at").notNull().defaultNow(),
+  },
+  (t) => [index("asset_moves_asset_idx").on(t.assetId)],
 );
 
 export const attendance = pgTable(

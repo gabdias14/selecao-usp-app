@@ -55,6 +55,7 @@ export function Trainings() {
             </div>
             <p className="text-sm text-slate-500">
               ✅ {t.going} · 🤔 {t.maybe} · ❌ {t.notGoing}
+              {t.kind !== "outro" && ` · 🦺 ${t.vestWasherName ? t.vestWasherName.split(" ")[0] : "sem escala"}`}
             </p>
             {t.notes && <p className="mt-1 text-sm">{t.notes}</p>}
           </button>

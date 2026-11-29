@@ -11,6 +11,7 @@ import {
   type Feeling,
 } from "../../../shared/constants.ts";
 import { KindBadge } from "../components/EventTitle.tsx";
+import { VestsCard, type VestsInfo } from "../components/Vests.tsx";
 import { Button, Card, Empty, Spinner, Title } from "../components/ui.tsx";
 import { AttendanceButtons } from "../components/Attendance.tsx";
 import { CheckinForm } from "../components/Checkin.tsx";
@@ -30,6 +31,7 @@ interface Detail {
   presence: { userId: number; name: string; nickname: string | null; status: "vou" | "talvez" | "nao_vou" }[];
   checkins: { userId: number; name: string; nickname: string | null; feeling: Feeling; effort: number; comment: string | null }[];
   avgEffort: number | null;
+  vests: VestsInfo;
 }
 
 const GROUPS = [
@@ -82,6 +84,16 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
           </Button>
         )}
       </Card>
+
+      {!training.cancelled && training.kind !== "outro" && (
+        <VestsCard
+          trainingId={id}
+          vests={data.vests}
+          me={me}
+          canManage={me.role !== "atleta" || training.createdBy === me.id}
+          onChange={reload}
+        />
+      )}
 
       <Card>
         <Title>Presença</Title>

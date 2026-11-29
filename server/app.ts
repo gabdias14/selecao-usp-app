@@ -4,12 +4,13 @@ import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Context } from "hono";
 import type { Db } from "./db/client.ts";
-import { attendance, charges, checkins, ledger, settings, trainings, users } from "./db/schema.ts";
+import { assetMoves, assets, attendance, charges, checkins, ledger, settings, trainings, users } from "./db/schema.ts";
+import { suggestWasher, type WasherStat } from "../shared/vests.ts";
 import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
 import { runDaily } from "./jobs/daily.ts";
-import { ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
+import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
 import { pixPayload } from "../shared/pix.ts";
 import { todayInSaoPaulo } from "../shared/billing.ts";
 
@@ -31,6 +32,27 @@ const idParam = (c: Context) => {
 
 const cents = z.number().int().nonnegative();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Quantas vezes cada um ficou com os coletes (treinos não cancelados), sem contar `excludeTrainingId`. */
+async function washerStats(db: Db, excludeTrainingId?: number): Promise<WasherStat[]> {
+  const rows = await db
+    .select({
+      userId: trainings.vestWasherId,
+      name: users.name,
+      count: sql<number>`count(*)::int`,
+      lastAt: sql<string | null>`max(${trainings.startsAt})::text`,
+    })
+    .from(trainings)
+    .innerJoin(users, eq(users.id, trainings.vestWasherId))
+    .where(
+      and(
+        eq(trainings.cancelled, false),
+        excludeTrainingId ? sql`${trainings.id} <> ${excludeTrainingId}` : undefined,
+      ),
+    )
+    .groupBy(trainings.vestWasherId, users.name);
+  return rows.map((r) => ({ userId: r.userId!, name: r.name, count: Number(r.count), lastAt: r.lastAt }));
+}
 
 const publicUser = {
   id: users.id,
@@ -126,6 +148,8 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
         maybe: sql<number>`count(*) filter (where ${attendance.status} = 'talvez')::int`,
         notGoing: sql<number>`count(*) filter (where ${attendance.status} = 'nao_vou')::int`,
         mine: sql<string | null>`max(case when ${attendance.userId} = ${c.get("user").id} then ${attendance.status} end)`,
+        vestWasherId: trainings.vestWasherId,
+        vestWasherName: sql<string | null>`(select u.name from users u where u.id = ${trainings.vestWasherId})`,
       })
       .from(trainings)
       .leftJoin(attendance, eq(attendance.trainingId, trainings.id))
@@ -215,7 +239,135 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
         .orderBy(asc(users.name)),
     ]);
     const avgEffort = feelings.length ? feelings.reduce((s, f) => s + f.effort, 0) / feelings.length : null;
-    return c.json({ training, presence, checkins: feelings, avgEffort });
+
+    // Coletes: quem está escalado e quem a escala sugere (entre os que vão; senão, todos os ativos).
+    const stats = await washerStats(db, id);
+    const going = presence.filter((p) => p.status === "vou");
+    const pool = going.length
+      ? going
+      : await db.select({ userId: users.id, name: users.name }).from(users).where(eq(users.active, true));
+    const washer = training.vestWasherId
+      ? ((await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, training.vestWasherId)))[0] ?? null)
+      : null;
+    const suggestion = washer ? null : suggestWasher(pool, stats);
+
+    return c.json({ training, presence, checkins: feelings, avgEffort, vests: { washer, suggestion } });
+  });
+
+  // Quem leva os coletes: o próprio atleta se oferece/desiste; comissão ou quem marcou escala qualquer um.
+  app.put("/api/trainings/:id/vests", async (c) => {
+    const { userId } = await body(c, z.object({ userId: z.number().int().nullable() }));
+    const id = idParam(c);
+    const me = c.get("user");
+    const [training] = await db.select().from(trainings).where(eq(trainings.id, id));
+    if (!training) throw new HTTPException(404, { message: "Treino não encontrado" });
+    const manager = me.role !== "atleta" || training.createdBy === me.id;
+    const selfService = userId === me.id || (userId === null && training.vestWasherId === me.id);
+    if (!manager && !selfService) {
+      throw new HTTPException(403, { message: "Você pode se escalar; para escalar outra pessoa, fale com a comissão" });
+    }
+    await db.update(trainings).set({ vestWasherId: userId }).where(eq(trainings.id, id));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/vests/ranking", async (c) => {
+    const [stats, people] = await Promise.all([
+      washerStats(db),
+      db.select({ userId: users.id, name: users.name, nickname: users.nickname }).from(users).where(eq(users.active, true)),
+    ]);
+    const byUser = new Map(stats.map((s) => [s.userId, s]));
+    return c.json(
+      people
+        .map((p) => ({ ...p, count: byUser.get(p.userId)?.count ?? 0, lastAt: byUser.get(p.userId)?.lastAt ?? null }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "pt-BR")),
+    );
+  });
+
+  // ---------- Patrimônio ----------
+  app.get("/api/assets", async (c) => {
+    const list = await db
+      .select({
+        id: assets.id,
+        name: assets.name,
+        category: assets.category,
+        quantity: assets.quantity,
+        purchasedAt: assets.purchasedAt,
+        priceCents: assets.priceCents,
+        status: assets.status,
+        notes: assets.notes,
+        holderId: assets.holderId,
+        holderName: users.name,
+        createdBy: assets.createdBy,
+        lastMoveAt: sql<string | null>`(select max(m.moved_at) from asset_moves m where m.asset_id = ${assets.id})`,
+      })
+      .from(assets)
+      .leftJoin(users, eq(users.id, assets.holderId))
+      .orderBy(asc(assets.category), asc(assets.name));
+    return c.json(list);
+  });
+
+  const assetInput = z.object({
+    name: z.string().trim().min(1).max(80),
+    category: z.enum(ASSET_CATEGORIES),
+    quantity: z.number().int().min(1).max(999).default(1),
+    purchasedAt: isoDate.nullable().optional(),
+    priceCents: cents.nullable().optional(),
+    holderId: z.number().int().nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  });
+
+  app.post("/api/assets", async (c) => {
+    const data = await body(c, assetInput);
+    const me = c.get("user");
+    const [row] = await db
+      .insert(assets)
+      .values({ ...data, holderId: data.holderId ?? null, createdBy: me.id })
+      .returning({ id: assets.id });
+    await db.insert(assetMoves).values({ assetId: row!.id, toUserId: data.holderId ?? null, note: "Cadastro", movedBy: me.id });
+    return c.json(row, 201);
+  });
+
+  app.get("/api/assets/:id", async (c) => {
+    const id = idParam(c);
+    const [asset] = await db.select().from(assets).where(eq(assets.id, id));
+    if (!asset) throw new HTTPException(404, { message: "Item não encontrado" });
+    const moves = await db
+      .select({
+        id: assetMoves.id,
+        movedAt: assetMoves.movedAt,
+        note: assetMoves.note,
+        toName: sql<string | null>`(select u.name from users u where u.id = ${assetMoves.toUserId})`,
+        byName: sql<string | null>`(select u.name from users u where u.id = ${assetMoves.movedBy})`,
+      })
+      .from(assetMoves)
+      .where(eq(assetMoves.assetId, id))
+      .orderBy(desc(assetMoves.movedAt), desc(assetMoves.id));
+    return c.json({ asset, moves });
+  });
+
+  // Qualquer um registra que pegou/passou o item; o histórico mostra quem fez.
+  app.post("/api/assets/:id/move", async (c) => {
+    const data = await body(c, z.object({ toUserId: z.number().int().nullable(), note: z.string().trim().max(200).optional() }));
+    const id = idParam(c);
+    const [asset] = await db.select().from(assets).where(eq(assets.id, id));
+    if (!asset) throw new HTTPException(404, { message: "Item não encontrado" });
+    await db.update(assets).set({ holderId: data.toUserId }).where(eq(assets.id, id));
+    await db.insert(assetMoves).values({ assetId: id, toUserId: data.toUserId, note: data.note || null, movedBy: c.get("user").id });
+    return c.json({ ok: true });
+  });
+
+  // Editar dados do item: quem cadastrou ou a comissão. Dar baixa (status "baixado") só a comissão.
+  app.patch("/api/assets/:id", async (c) => {
+    const data = await body(c, assetInput.omit({ holderId: true }).partial().extend({ status: z.enum(ASSET_STATUS).optional() }));
+    const id = idParam(c);
+    const me = c.get("user");
+    const [asset] = await db.select().from(assets).where(eq(assets.id, id));
+    if (!asset) throw new HTTPException(404, { message: "Item não encontrado" });
+    const admin = me.role !== "atleta";
+    if (!admin && asset.createdBy !== me.id) throw new HTTPException(403, { message: "Só quem cadastrou ou a comissão edita" });
+    if (!admin && data.status === "baixado") throw new HTTPException(403, { message: "Só a comissão dá baixa em material" });
+    await db.update(assets).set(data).where(eq(assets.id, id));
+    return c.json({ ok: true });
   });
 
   app.put("/api/trainings/:id/attendance", async (c) => {

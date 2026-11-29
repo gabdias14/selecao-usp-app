@@ -6,6 +6,12 @@ Um app só para todo o time da Seleção USP:
   - 🏋️ **treino**, que pode repetir toda semana;
   - 🤾 **jogo**, com adversário e campeonato;
   - 📌 **outro**, como reunião ou confraternização.
+- **Coletes:** cada treino e cada jogo têm um responsável por levar os coletes para lavar.
+  - O atleta toca em "Eu levo", e a comissão ou quem marcou o compromisso escala qualquer pessoa.
+  - Sem ninguém escalado, o app sugere quem lavou menos vezes entre os que confirmaram presença. Empate vai para quem lavou há mais tempo.
+- **Patrimônio:** bolas, coletes, uniformes e equipamentos, com quantidade, data de compra, valor e **com quem está**.
+  - Qualquer pessoa registra "está comigo" ou passa o item para outra, e tudo fica no histórico.
+  - Quem cadastrou o item marca como desgastado ou perdido. Dar baixa é só com a comissão.
 - **Início:** mostra o *próximo compromisso* com contagem regressiva ("amanhã", "em 5 dias"). Quando o próximo jogo não é o compromisso mais próximo, ele aparece em destaque também.
 - **Pós-treino:** depois do treino, cada atleta conta como saiu (🔥 ótimo, 🙂 tranquilo, 😮‍💨 cansado, 🥵 exausto, 🤕 com dor), dá uma nota de esforço de 0 a 10 e pode comentar. O time inteiro vê as respostas e o esforço médio.
 - **Mensalidade:** gerada automaticamente todo mês para cada atleta ativo. O atleta vê quanto deve, paga com Pix (QR code ou copia e cola, com o valor certo) e toca em "Já paguei". A tesouraria confirma.

@@ -19,6 +19,27 @@ export const EVENT_EMOJI: Record<EventKind, string> = {
 export const ATTENDANCE =["vou", "talvez", "nao_vou"] as const;
 export type AttendanceStatus = (typeof ATTENDANCE)[number];
 
+export const ASSET_CATEGORIES = ["bola", "colete", "uniforme", "equipamento", "outro"] as const;
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
+
+export const ASSET_CATEGORY_LABEL: Record<AssetCategory, string> = {
+  bola: "⚽ Bolas",
+  colete: "🦺 Coletes",
+  uniforme: "👕 Uniformes",
+  equipamento: "🧰 Equipamentos",
+  outro: "📦 Outros",
+};
+
+export const ASSET_STATUS = ["em_uso", "desgastado", "perdido", "baixado"] as const;
+export type AssetStatus = (typeof ASSET_STATUS)[number];
+
+export const ASSET_STATUS_LABEL: Record<AssetStatus, string> = {
+  em_uso: "Em uso",
+  desgastado: "Desgastado",
+  perdido: "Perdido",
+  baixado: "Baixado",
+};
+
 /** Como o atleta se sentiu depois do treino. */
 export const FEELINGS = ["otimo", "tranquilo", "cansado", "exausto", "dolorido"] as const;
 export type Feeling = (typeof FEELINGS)[number];

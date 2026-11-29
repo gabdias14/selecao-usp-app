@@ -66,6 +66,22 @@ export function Home({ me }: { me: Me }) {
                 {next.location} · {next.going} confirmados{next.maybe ? `, ${next.maybe} talvez` : ""}
               </p>
               {next.notes && <p className="mt-1 text-sm">{next.notes}</p>}
+              {next.kind !== "outro" && (
+                <p
+                  className={
+                    next.vestWasherId === me.id
+                      ? "mt-2 rounded-lg bg-gold-400/20 px-2 py-1 text-sm font-semibold"
+                      : "mt-1 text-sm text-slate-500"
+                  }
+                >
+                  🦺{" "}
+                  {next.vestWasherId === me.id
+                    ? "Você leva os coletes para lavar"
+                    : next.vestWasherName
+                      ? `Coletes: ${next.vestWasherName.split(" ")[0]}`
+                      : "Coletes: ninguém escalado ainda"}
+                </p>
+              )}
             </button>
             <AttendanceButtons training={next} onChange={refresh} />
           </div>

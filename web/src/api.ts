@@ -57,6 +57,8 @@ export interface TrainingRow {
   maybe: number;
   notGoing: number;
   mine: "vou" | "talvez" | "nao_vou" | null;
+  vestWasherId: number | null;
+  vestWasherName: string | null;
 }
 export type ChargeStatus = "paga" | "parcial" | "informada" | "aberta" | "atrasada";
 export interface ChargeItem {
