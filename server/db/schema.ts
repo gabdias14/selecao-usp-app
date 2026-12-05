@@ -26,6 +26,8 @@ export const users = pgTable("users", {
   /** Nome como aparece no extrato do banco, para casar o Pix recebido com o atleta. */
   bankName: text("bank_name"),
   phone: text("phone"),
+  /** Identificador da conta Google ("sub"), para quem entra com o Google. */
+  googleSub: text("google_sub").unique(),
   active: boolean("active").notNull().default(true),
   createdAt: ts("created_at").notNull().defaultNow(),
 });

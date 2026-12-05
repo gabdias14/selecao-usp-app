@@ -1,12 +1,14 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Context } from "hono";
 import type { Db } from "./db/client.ts";
 import { assetMoves, assets, attendance, charges, checkins, ledger, pushSubscriptions, settings, trainings, users } from "./db/schema.ts";
 import { getVapidKeys, inBackground, notifyTeam, notifyUsers, whenLabel } from "./push.ts";
 import { suggestWasher, type WasherStat } from "../shared/vests.ts";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { authorizeUrl, googleConfigured, googleDeps, newState, openPending, redirectUri, sealPending } from "./google.ts";
 import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
@@ -92,21 +94,85 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       }),
     );
     if (data.inviteCode.trim() !== inviteCode) throw new HTTPException(403, { message: "Código do time incorreto" });
+    const userId = await createUser({ name: data.name, email: data.email, passwordHash: await hashPassword(data.password) });
+    await startSession(c, db, userId);
+    return c.json({ ok: true }, 201);
+  });
+
+  /** Cria a conta (o primeiro cadastro vira tesoureiro) e já gera a mensalidade do mês. */
+  async function createUser(values: { name: string; email: string; passwordHash: string; googleSub?: string }) {
     const [{ count }] = (await db.select({ count: sql<number>`count(*)::int` }).from(users)) as [{ count: number }];
     const [user] = await db
       .insert(users)
-      .values({
-        name: data.name,
-        email: data.email,
-        passwordHash: await hashPassword(data.password),
-        // Quem cria o time é o primeiro tesoureiro.
-        role: Number(count) === 0 ? "tesoureiro" : "atleta",
-      })
+      .values({ ...values, role: Number(count) === 0 ? "tesoureiro" : "atleta" })
       .onConflictDoNothing()
       .returning({ id: users.id });
     if (!user) throw new HTTPException(409, { message: "Esse e-mail já tem conta" });
     await generateMonthlyCharges(db);
-    await startSession(c, db, user.id);
+    return user.id;
+  }
+
+  // ---------- Login com Google ----------
+  app.get("/api/auth/config", (c) => c.json({ google: googleConfigured() }));
+
+  app.get("/api/auth/google", (c) => {
+    if (!googleConfigured()) return c.redirect("/?erro=google-off");
+    const state = newState();
+    setCookie(c, "g_state", state, { httpOnly: true, sameSite: "Lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 600 });
+    return c.redirect(authorizeUrl(redirectUri(c), state));
+  });
+
+  app.get("/api/auth/google/callback", async (c) => {
+    const { code, state } = c.req.query();
+    const expected = getCookie(c, "g_state");
+    deleteCookie(c, "g_state", { path: "/" });
+    if (!googleConfigured() || !code || !state || state !== expected) return c.redirect("/?erro=google");
+    let profile;
+    try {
+      profile = await googleDeps.exchange(code, redirectUri(c));
+    } catch (err) {
+      console.error("login com Google falhou", err);
+      return c.redirect("/?erro=google");
+    }
+    // Já tem conta: pela conta Google ou pelo mesmo e-mail (aí liga as duas).
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.googleSub, profile.sub), eq(users.email, profile.email)))
+      .orderBy(sql`${users.googleSub} = ${profile.sub} desc nulls last`)
+      .limit(1);
+    if (user) {
+      if (!user.active) return c.redirect("/?erro=inativo");
+      if (user.googleSub !== profile.sub) await db.update(users).set({ googleSub: profile.sub }).where(eq(users.id, user.id));
+      await startSession(c, db, user.id);
+      return c.redirect("/");
+    }
+    // Primeira vez: falta o código do time.
+    setCookie(c, "g_pending", sealPending(profile), {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 900,
+    });
+    return c.redirect("/?google=cadastro");
+  });
+
+  app.get("/api/auth/google/pending", (c) => {
+    const p = openPending(getCookie(c, "g_pending"));
+    if (!p) return c.json({ error: "Entre com o Google de novo" }, 404);
+    return c.json({ name: p.name, email: p.email });
+  });
+
+  app.post("/api/auth/google/register", async (c) => {
+    const data = await body(c, z.object({ name: z.string().trim().min(2), inviteCode: z.string() }));
+    const p = openPending(getCookie(c, "g_pending"));
+    if (!p) throw new HTTPException(400, { message: "O tempo acabou. Toque em Entrar com Google de novo." });
+    if (data.inviteCode.trim() !== inviteCode) throw new HTTPException(403, { message: "Código do time incorreto" });
+    // Senha impossível: a conta entra só pelo Google (verifyPassword recusa esse formato).
+    const userId = await createUser({ name: data.name, email: p.email, passwordHash: "google", googleSub: p.sub });
+    deleteCookie(c, "g_pending", { path: "/" });
+    await startSession(c, db, userId);
     return c.json({ ok: true }, 201);
   });
 

@@ -70,10 +70,22 @@ Antes de subir mudanças, rode `npm run check` (lint, typecheck, testes e build)
    - `NODE_ENV` = `production`
    - `APP_URL` = a URL pública (depois do passo 4)
    - opcional: `RESEND_API_KEY` e `EMAIL_FROM` para a cobrança por e-mail
+   - opcional: `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` para o botão "Entrar com Google" (veja abaixo)
 4. Em **Settings → Networking → Generate Domain**.
 5. O `railway.json` já define o build (`npm run build`), o start (`npm start`) e o healthcheck (`/api/health`). As migrations rodam sozinhas no boot.
 
 Depois do primeiro deploy, crie sua conta primeiro (você vira tesoureiro). Em **Perfil**, cadastre a chave Pix e a mensalidade padrão, e então mande o link e o código para o time.
+
+## Login com Google
+
+1. Em [console.cloud.google.com](https://console.cloud.google.com), crie um projeto.
+2. **APIs e serviços → Tela de permissão OAuth**: tipo **Externo**, preencha nome do app e e-mail, e publique (**Publicar app**).
+3. **APIs e serviços → Credenciais → Criar credenciais → ID do cliente OAuth**:
+   - tipo **Aplicativo da Web**;
+   - em **URIs de redirecionamento autorizados**, coloque `https://SEU-DOMINIO/api/auth/google/callback`, o mesmo domínio da `APP_URL`.
+4. Copie o **ID do cliente** e a **Chave secreta** para `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no Railway.
+
+Quem entra com Google pela primeira vez digita o código do time para criar a conta. Quem já tinha conta com o mesmo e-mail entra direto, e a senha continua valendo.
 
 ## Importar o extrato do PicPay
 

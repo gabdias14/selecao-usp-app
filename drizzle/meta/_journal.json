@@ -29,6 +29,13 @@
       "when": 1796435283985,
       "tag": "0003_push_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796436404659,
+      "tag": "0004_google_login",
+      "breakpoints": true
     }
   ]
 }
