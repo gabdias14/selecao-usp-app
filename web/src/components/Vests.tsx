@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { api, useApi, type Me } from "../api.ts";
-import { firstName } from "../format.ts";
 import { Button, Card, ErrorText, Select, Title } from "./ui.tsx";
 
 export interface VestsInfo {
@@ -57,7 +56,7 @@ export function VestsCard({
           {suggestion && (
             <>
               {" "}
-              Pela escala, a vez é de <strong>{firstName(suggestion.name)}</strong>
+              Pela escala, a vez é de <strong>{suggestion.name}</strong>
               {suggestion.count === 0 ? " (ainda não lavou)" : ` (lavou ${suggestion.count}x)`}.
             </>
           )}
@@ -75,7 +74,7 @@ export function VestsCard({
         )}
         {canManage && !washer && suggestion && suggestion.userId !== me.id && (
           <Button variant="secondary" onClick={() => assign(suggestion.userId)}>
-            Escalar {firstName(suggestion.name)}
+            Escalar {suggestion.name}
           </Button>
         )}
         {canManage && people.data && (

@@ -229,7 +229,7 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
         db,
         {
           title: `${EVENT_EMOJI[data.kind]} ${what} marcado`,
-          body: `${whenLabel(first)} · ${data.location}${repeat}\nMarcado por ${who.nickname || who.name.split(" ")[0]}. Vai?`,
+          body: `${whenLabel(first)} · ${data.location}${repeat}\nMarcado por ${who.name}. Vai?`,
           url: `/treinos/${created[0]!.id}`,
           tag: `evento-${created[0]!.id}`,
         },
@@ -340,7 +340,7 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       inBackground(
         notifyUsers(db, [userId], {
           title: "🦺 Você leva os coletes",
-          body: `${me.nickname || me.name.split(" ")[0]} te escalou para lavar os coletes do ${EVENT_LABEL[training.kind].toLowerCase()} de ${whenLabel(training.startsAt)}.`,
+          body: `${me.name} te escalou para lavar os coletes do ${EVENT_LABEL[training.kind].toLowerCase()} de ${whenLabel(training.startsAt)}.`,
           url: `/treinos/${id}`,
           tag: `coletes-${id}`,
         }),

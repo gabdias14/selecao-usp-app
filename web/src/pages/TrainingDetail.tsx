@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, useApi, type Me } from "../api.ts";
 import { navigate } from "../router.ts";
-import { firstName, fmtDay, fmtTime, useNow } from "../format.ts";
+import { fullName, fmtDay, fmtTime, useNow } from "../format.ts";
 import {
   EVENT_LABEL,
   FEELINGS,
@@ -67,7 +67,7 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
         </p>
         <p className="mb-3 text-sm text-slate-500">
           {training.location}
-          {training.creatorName && ` · marcado por ${training.creatorName.split(" ")[0]}`}
+          {training.creatorName && ` · marcado por ${training.creatorName}`}
         </p>
         {training.notes && <p className="mb-3 text-sm">{training.notes}</p>}
         {!started && <AttendanceButtons training={{ id, mine, cancelled: training.cancelled }} onChange={reload} />}
@@ -110,7 +110,7 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
                 <div className="flex flex-wrap gap-1.5">
                   {people.map((p) => (
                     <span key={p.userId} className="rounded-full bg-slate-100 px-2.5 py-1 text-sm dark:bg-white/10">
-                      {firstName(p.name, p.nickname)}
+                      {fullName(p.name, p.nickname)}
                     </span>
                   ))}
                 </div>
@@ -156,7 +156,7 @@ export function TrainingDetail({ id, me }: { id: number; me: Me }) {
                   <li key={c.userId} className="py-2">
                     <div className="flex items-center justify-between">
                       <span className="font-medium">
-                        {FEELING_EMOJI[c.feeling]} {firstName(c.name, c.nickname)}
+                        {FEELING_EMOJI[c.feeling]} {fullName(c.name, c.nickname)}
                       </span>
                       <span className="text-sm text-slate-500">
                         {FEELING_LABEL[c.feeling]} · esforço {c.effort}

@@ -81,7 +81,7 @@ export function Home({ me }: { me: Me }) {
                   {next.vestWasherId === me.id
                     ? "Você leva os coletes para lavar"
                     : next.vestWasherName
-                      ? `Coletes: ${next.vestWasherName.split(" ")[0]}`
+                      ? `Coletes: ${next.vestWasherName}`
                       : "Coletes: ninguém escalado ainda"}
                 </p>
               )}
