@@ -4,13 +4,14 @@ import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Context } from "hono";
 import type { Db } from "./db/client.ts";
-import { assetMoves, assets, attendance, charges, checkins, ledger, settings, trainings, users } from "./db/schema.ts";
+import { assetMoves, assets, attendance, charges, checkins, ledger, pushSubscriptions, settings, trainings, users } from "./db/schema.ts";
+import { getVapidKeys, inBackground, notifyTeam, notifyUsers, whenLabel } from "./push.ts";
 import { suggestWasher, type WasherStat } from "../shared/vests.ts";
 import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
 import { runDaily } from "./jobs/daily.ts";
-import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
+import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_EMOJI, EVENT_KINDS, EVENT_LABEL, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
 import { pixPayload } from "../shared/pix.ts";
 import { todayInSaoPaulo } from "../shared/billing.ts";
 
@@ -129,6 +130,43 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
 
   app.get("/api/me", (c) => c.json(c.get("user")));
 
+  // ---------- Notificações push ----------
+  app.get("/api/push/key", async (c) => c.json({ publicKey: (await getVapidKeys(db)).publicKey }));
+
+  app.post("/api/push/subscribe", async (c) => {
+    const sub = await body(
+      c,
+      z.object({
+        endpoint: z.url().max(2000),
+        keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+      }),
+    );
+    const values = { userId: c.get("user").id, p256dh: sub.keys.p256dh, auth: sub.keys.auth };
+    await db
+      .insert(pushSubscriptions)
+      .values({ endpoint: sub.endpoint, ...values })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post("/api/push/unsubscribe", async (c) => {
+    const { endpoint } = await body(c, z.object({ endpoint: z.string() }));
+    await db
+      .delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, c.get("user").id)));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/push/test", async (c) => {
+    const delivered = await notifyUsers(db, [c.get("user").id], {
+      title: "Notificações ativadas ✅",
+      body: "É assim que os avisos do time vão chegar no seu celular.",
+      url: "/perfil",
+      tag: "teste",
+    });
+    return c.json({ delivered });
+  });
+
   // ---------- Treinos ----------
   app.get("/api/trainings", async (c) => {
     const past = c.req.query("scope") === "past";
@@ -183,6 +221,21 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       createdBy: c.get("user").id,
     }));
     const created = await db.insert(trainings).values(rows).returning({ id: trainings.id });
+    const who = c.get("user");
+    const what = data.kind === "jogo" && data.title ? `Jogo ${data.title}` : data.title || EVENT_LABEL[data.kind];
+    const repeat = data.repeatWeeks > 1 ? ` · toda semana (${data.repeatWeeks}x)` : "";
+    inBackground(
+      notifyTeam(
+        db,
+        {
+          title: `${EVENT_EMOJI[data.kind]} ${what} marcado`,
+          body: `${whenLabel(first)} · ${data.location}${repeat}\nMarcado por ${who.nickname || who.name.split(" ")[0]}. Vai?`,
+          url: `/treinos/${created[0]!.id}`,
+          tag: `evento-${created[0]!.id}`,
+        },
+        who.id,
+      ),
+    );
     return c.json(created, 201);
   });
 
@@ -205,6 +258,21 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       }),
     );
     await db.update(trainings).set(data).where(eq(trainings.id, id));
+    if (data.cancelled && !training.cancelled) {
+      const what = training.kind === "jogo" && training.title ? `Jogo ${training.title}` : training.title || EVENT_LABEL[training.kind];
+      inBackground(
+        notifyTeam(
+          db,
+          {
+            title: `❌ ${what} cancelado`,
+            body: `${whenLabel(training.startsAt)} · ${training.location}`,
+            url: `/treinos/${id}`,
+            tag: `evento-${id}`,
+          },
+          user.id,
+        ),
+      );
+    }
     return c.json({ ok: true });
   });
 
@@ -267,6 +335,17 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       throw new HTTPException(403, { message: "Você pode se escalar; para escalar outra pessoa, fale com a comissão" });
     }
     await db.update(trainings).set({ vestWasherId: userId }).where(eq(trainings.id, id));
+    // Avisa quem foi escalado por outra pessoa (quem se ofereceu já sabe).
+    if (userId && userId !== me.id && userId !== training.vestWasherId) {
+      inBackground(
+        notifyUsers(db, [userId], {
+          title: "🦺 Você leva os coletes",
+          body: `${me.nickname || me.name.split(" ")[0]} te escalou para lavar os coletes do ${EVENT_LABEL[training.kind].toLowerCase()} de ${whenLabel(training.startsAt)}.`,
+          url: `/treinos/${id}`,
+          tag: `coletes-${id}`,
+        }),
+      );
+    }
     return c.json({ ok: true });
   });
 

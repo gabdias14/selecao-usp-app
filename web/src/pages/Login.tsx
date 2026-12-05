@@ -25,8 +25,8 @@ export function Login({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-navy-900 px-4">
-      <img src="/icon.svg" alt="" className="mb-3 size-16" />
-      <h1 className="mb-1 text-2xl font-bold text-white">Seleção USP</h1>
+      <img src="/icon.svg" alt="Bola de handebol" className="mb-3 size-20" />
+      <h1 className="mb-1 text-2xl font-bold text-white">HM SELEÇÃO USP</h1>
       <p className="mb-6 text-sm text-white/70">Treinos, presença e mensalidade num lugar só.</p>
       <Card className="w-full max-w-sm">
         <form onSubmit={submit} className="space-y-3">
