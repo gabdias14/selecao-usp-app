@@ -51,7 +51,7 @@ export function App() {
       <header className="sticky top-0 z-10 bg-navy-900 px-4 pb-3 pt-[max(env(safe-area-inset-top),0.75rem)] text-white shadow">
         <div className="flex items-center gap-2">
           <img src="/icon.svg" alt="" className="size-7" />
-          <span className="font-bold tracking-tight">Seleção USP</span>
+          <span className="font-bold tracking-tight">HM SELEÇÃO USP</span>
           <span className="ml-auto text-sm text-white/70">{user.nickname || user.name.split(" ")[0]}</span>
         </div>
       </header>

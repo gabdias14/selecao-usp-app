@@ -15,7 +15,9 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
   });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
-    if (res.status === 401) window.dispatchEvent(new Event("auth:expired"));
+    // "/me" é justamente quem descobre se há login: avisar a si mesmo de novo criaria um loop infinito
+    // de requisições para quem ainda não entrou.
+    if (res.status === 401 && path !== "/me") window.dispatchEvent(new Event("auth:expired"));
     throw new ApiError(res.status, data?.error ?? "Algo deu errado");
   }
   return data as T;

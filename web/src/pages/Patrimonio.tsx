@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, useApi, type Me } from "../api.ts";
 import { navigate } from "../router.ts";
-import { brl, firstName, fmtDate, toCents } from "../format.ts";
+import { brl, fullName, fmtDate, toCents } from "../format.ts";
 import {
   ASSET_CATEGORIES,
   ASSET_CATEGORY_LABEL,
@@ -44,7 +44,7 @@ function StatusPill({ status }: { status: AssetStatus }) {
   return <span className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", STATUS_STYLE[status])}>{ASSET_STATUS_LABEL[status]}</span>;
 }
 
-const holderLabel = (name: string | null) => (name ? `📍 Com ${firstName(name)}` : "📍 No depósito");
+const holderLabel = (name: string | null) => (name ? `📍 Com ${name}` : "📍 No depósito");
 
 export function Patrimonio({ me }: { me: Me }) {
   const list = useApi<AssetRow[]>("/assets");
@@ -213,7 +213,7 @@ function VestRanking() {
       <ul className="space-y-1.5">
         {data.map((d) => (
           <li key={d.userId} className="flex items-center gap-2 text-sm">
-            <span className="w-24 shrink-0 truncate">{firstName(d.name, d.nickname)}</span>
+            <span className="w-40 shrink-0 truncate" title={fullName(d.name, d.nickname)}>{fullName(d.name, d.nickname)}</span>
             <div className="h-2 flex-1 rounded-full bg-slate-100 dark:bg-white/10">
               <div className="h-2 rounded-full bg-navy-700 dark:bg-gold-400" style={{ width: `${(d.count / max) * 100}%` }} />
             </div>
@@ -342,7 +342,7 @@ export function AssetDetail({ id, me }: { id: number; me: Me }) {
               <p className="font-medium">{m.toName ? `→ ${m.toName}` : "→ Depósito"}</p>
               <p className="text-xs text-slate-500">
                 {new Date(m.movedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}
-                {m.byName && ` · registrado por ${firstName(m.byName)}`}
+                {m.byName && ` · registrado por ${m.byName}`}
                 {m.note && ` · ${m.note}`}
               </p>
             </li>

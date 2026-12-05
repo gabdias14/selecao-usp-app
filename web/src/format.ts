@@ -22,7 +22,10 @@ export function untilLabel(iso: string, now: number) {
   return `em ${days} dias`;
 }
 
-export const firstName =(name: string, nickname?: string | null) => nickname || name.split(" ")[0]!;
+export const firstName = (name: string, nickname?: string | null) => nickname || name.split(" ")[0]!;
+
+/** Nome completo do atleta, com o apelido entre parênteses quando houver: "Gabriel Dias (Gabs)". */
+export const fullName = (name: string, nickname?: string | null) => (nickname ? `${name} (${nickname})` : name);
 
 export const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
