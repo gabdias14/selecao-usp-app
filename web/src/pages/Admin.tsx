@@ -34,7 +34,8 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <>
           <SettingsForm />
           <Athletes />
-          <PicPayImport />
+          <StatementImport kind="picpay" />
+          <StatementImport kind="planilha" />
           <DailyJob />
         </>
       )}
@@ -214,8 +215,20 @@ interface Decision {
   description: string;
 }
 
-function PicPayImport() {
+const IMPORTS = {
+  picpay: {
+    title: "Importar extrato PicPay",
+    help: "No PicPay: Extrato → Exportar → CSV. O arquivo chega por e-mail. Linhas já importadas são puladas.",
+  },
+  planilha: {
+    title: "Importar planilha financeira",
+    help: 'Na planilha do time, abra a aba "Caixa AAAA" e use Arquivo → Baixar → CSV. Escolha o ano da aba abaixo. Linhas já importadas são puladas.',
+  },
+} as const;
+
+function StatementImport({ kind }: { kind: keyof typeof IMPORTS }) {
   const athletes = useApi<Athlete[]>("/athletes");
+  const [year, setYear] = useState(String(new Date().getFullYear()));
   const [rows, setRows] = useState<PreviewRow[] | null>(null);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [msg, setMsg] = useState("");
@@ -225,7 +238,9 @@ function PicPayImport() {
     setError("");
     setMsg("");
     try {
-      const preview = await api<PreviewRow[]>("/import/picpay/preview", { body: { csv: await file.text() } });
+      const preview = await api<PreviewRow[]>(`/import/${kind}/preview`, {
+        body: kind === "planilha" ? { csv: await file.text(), year: Number(year) } : { csv: await file.text() },
+      });
       setRows(preview);
       setDecisions(
         Object.fromEntries(
@@ -251,7 +266,7 @@ function PicPayImport() {
     const bad = chosen.find((r) => decisions[r.externalId]!.category === "mensalidade" && !decisions[r.externalId]!.userId);
     if (bad) return setError(`Escolha o atleta da mensalidade de ${bad.counterpart} (${fmtDate(bad.date)})`);
     try {
-      const res = await api<{ imported: number }>("/import/picpay/commit", {
+      const res = await api<{ imported: number }>(`/import/${kind}/commit`, {
         body: {
           rows: chosen.map((r) => {
             const d = decisions[r.externalId]!;
@@ -275,14 +290,26 @@ function PicPayImport() {
   }
 
   const update = (id: string, patch: Partial<Decision>) => setDecisions((d) => ({ ...d, [id]: { ...d[id]!, ...patch } }));
+  /** Na planilha o mesmo destino se repete dezenas de vezes: a categoria vale para todas as linhas dele. */
+  const setCategory = (row: PreviewRow, category: LedgerCategory) =>
+    setDecisions((d) => {
+      const next = { ...d };
+      for (const r of rows ?? []) {
+        if (r.counterpart === row.counterpart && r.amountCents > 0 === row.amountCents > 0 && !r.alreadyImported) {
+          next[r.externalId] = { ...next[r.externalId]!, category };
+        }
+      }
+      return next;
+    });
   const selected = rows?.filter((r) => decisions[r.externalId]?.include && !r.alreadyImported) ?? [];
 
   return (
     <Card>
-      <Title>Importar extrato PicPay</Title>
-      <p className="mb-3 text-sm text-slate-500">
-        No PicPay: Extrato → Exportar → CSV. O arquivo chega por e-mail. Linhas já importadas são puladas.
-      </p>
+      <Title>{IMPORTS[kind].title}</Title>
+      <p className="mb-3 text-sm text-slate-500">{IMPORTS[kind].help}</p>
+      {kind === "planilha" && (
+        <Input label="Ano da aba" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} className="mb-3" />
+      )}
       <input
         type="file"
         accept=".csv,text/csv"
@@ -323,7 +350,7 @@ function PicPayImport() {
                 </p>
                 {d.include && (
                   <div className="mt-2 grid grid-cols-2 gap-2 pl-7">
-                    <Select value={d.category} onChange={(e) => update(r.externalId, { category: e.target.value as LedgerCategory })}>
+                    <Select value={d.category} onChange={(e) => setCategory(r, e.target.value as LedgerCategory)}>
                       {LEDGER_CATEGORIES.map((c) => (
                         <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
                       ))}

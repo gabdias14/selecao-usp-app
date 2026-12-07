@@ -165,7 +165,7 @@ export const ledger = pgTable(
     amountCents: integer("amount_cents").notNull(),
     /** Atleta a quem o lançamento se refere (pagamento de mensalidade, empréstimo...). */
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
-    source: text("source", { enum: ["manual", "picpay"] }).notNull().default("manual"),
+    source: text("source", { enum: ["manual", "picpay", "planilha"] }).notNull().default("manual"),
     /** Impressão digital da linha do extrato, para não importar duas vezes. */
     externalId: text("external_id").unique(),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
