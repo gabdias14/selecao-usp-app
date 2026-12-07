@@ -9,6 +9,7 @@ import { suggestWasher, type WasherStat } from "../shared/vests.ts";
 import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
+import { classifySheetRow, parsePlanilhaCsv } from "./importers/planilha.ts";
 import { runDaily } from "./jobs/daily.ts";
 import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
 import { pixPayload } from "../shared/pix.ts";
@@ -626,23 +627,44 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
     );
   });
 
-  app.post("/api/import/picpay/commit", requireAdmin, async (c) => {
-    const { rows } = await body(
-      c,
-      z.object({
-        rows: z.array(
-          ledgerInput.extend({ externalId: z.string().startsWith("picpay:") }),
-        ),
-      }),
+  // ---------- Importar aba "Caixa" da planilha financeira ----------
+  app.post("/api/import/planilha/preview", requireAdmin, async (c) => {
+    const { csv, year } = await body(c, z.object({ csv: z.string().min(10), year: z.number().int().min(2020).max(2100) }));
+    let rows;
+    try {
+      rows = parsePlanilhaCsv(csv, year);
+    } catch (e) {
+      throw new HTTPException(400, { message: (e as Error).message });
+    }
+    const [athletes, existing] = await Promise.all([
+      db.select({ id: users.id, name: users.name, nickname: users.nickname, bankName: users.bankName }).from(users),
+      db.select({ externalId: ledger.externalId }).from(ledger).where(eq(ledger.source, "planilha")),
+    ]);
+    const known = new Set(existing.map((e) => e.externalId));
+    return c.json(
+      rows.map((row) => ({
+        ...row,
+        alreadyImported: known.has(row.externalId),
+        suggestion: classifySheetRow(row, athletes),
+      })),
     );
-    if (rows.length === 0) return c.json({ imported: 0 });
-    const inserted = await db
-      .insert(ledger)
-      .values(rows.map((r) => ({ ...r, userId: r.userId ?? null, source: "picpay" as const, createdBy: c.get("user").id })))
-      .onConflictDoNothing()
-      .returning({ id: ledger.id });
-    return c.json({ imported: inserted.length });
   });
+
+  for (const source of ["picpay", "planilha"] as const) {
+    app.post(`/api/import/${source}/commit`, requireAdmin, async (c) => {
+      const { rows } = await body(
+        c,
+        z.object({ rows: z.array(ledgerInput.extend({ externalId: z.string().startsWith(`${source}:`) })) }),
+      );
+      if (rows.length === 0) return c.json({ imported: 0 });
+      const inserted = await db
+        .insert(ledger)
+        .values(rows.map((r) => ({ ...r, userId: r.userId ?? null, source, createdBy: c.get("user").id })))
+        .onConflictDoNothing()
+        .returning({ id: ledger.id });
+      return c.json({ imported: inserted.length });
+    });
+  }
 
   // ---------- Configurações ----------
   app.get("/api/settings", async (c) => c.json(await getSettings(db)));

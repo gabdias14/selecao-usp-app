@@ -94,6 +94,7 @@ export function AthleteAccount({ id, me }: { id: number; me: Me }) {
               <span>
                 {fmtDate(p.date)} · {p.description}
                 {p.source === "picpay" && <span className="text-xs text-slate-500"> · PicPay</span>}
+                {p.source === "planilha" && <span className="text-xs text-slate-500"> · Planilha</span>}
               </span>
               <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{brl(p.amountCents)}</span>
             </li>

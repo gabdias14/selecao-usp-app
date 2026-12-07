@@ -4,6 +4,7 @@ import { navigate } from "../router.ts";
 import { brl, firstName, fmtDate, MONTHS, toCents } from "../format.ts";
 import { CATEGORY_LABEL, LEDGER_CATEGORIES, type LedgerCategory } from "../../../shared/constants.ts";
 import { Button, Card, cx, Empty, ErrorText, Input, Select, Spinner, StatusDot, Title } from "../components/ui.tsx";
+import { breakEvenFee, FORECAST_2027, FORECAST_YEAR, lineTotal, sumMonths } from "../../../shared/forecast.ts";
 
 interface Overview {
   year: string;
@@ -29,22 +30,22 @@ interface LedgerRow {
   category: LedgerCategory;
   description: string;
   amountCents: number;
-  source: "manual" | "picpay";
+  source: "manual" | "picpay" | "planilha";
   userName: string | null;
 }
 
 export function Finance({ me }: { me: Me }) {
-  const [tab, setTab] = useState<"mensalidades" | "caixa">("mensalidades");
+  const [tab, setTab] = useState<"mensalidades" | "caixa" | "previsão">("mensalidades");
   return (
     <>
-      <div className="grid grid-cols-2 rounded-xl bg-slate-200 p-1 text-sm font-semibold dark:bg-white/10">
-        {(["mensalidades", "caixa"] as const).map((t) => (
+      <div className="grid grid-cols-3 rounded-xl bg-slate-200 p-1 text-sm font-semibold dark:bg-white/10">
+        {(["mensalidades", "caixa", "previsão"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={cx("rounded-lg py-2 capitalize", tab === t && "bg-white shadow dark:bg-navy-900")}>
             {t}
           </button>
         ))}
       </div>
-      {tab === "mensalidades" ? <Fees /> : <CashBook me={me} />}
+      {tab === "mensalidades" ? <Fees /> : tab === "caixa" ? <CashBook me={me} /> : <Forecast />}
     </>
   );
 }
@@ -123,6 +124,106 @@ function Fees() {
   );
 }
 
+const ADHERENCE = [
+  { label: "Todos pagam", value: 1 },
+  { label: "80% pagam", value: 0.8 },
+  { label: "60% pagam", value: 0.6 },
+];
+
+function Forecast() {
+  const { data } = useApi<Overview>(`/finance/overview?year=${FORECAST_YEAR - 1}`);
+  const [adherence, setAdherence] = useState(0.8);
+  if (!data) return <Spinner />;
+
+  const byMonth = sumMonths(FORECAST_2027);
+  const total = byMonth.reduce((s, v) => s + v, 0);
+  const total2025 = FORECAST_2027.reduce((s, l) => s + l.actual2025Cents, 0);
+  const total2026 = FORECAST_2027.reduce((s, l) => s + l.actual2026Cents, 0);
+  const peak = Math.max(...byMonth, 1);
+  const active = data.athletes.filter((a) => a.active).length;
+  const fee = breakEvenFee(total, active, adherence, data.balanceCents);
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Card>
+          <p className="text-xs text-slate-500">Gastos previstos {FORECAST_YEAR}</p>
+          <p className="text-xl font-bold tabular-nums">{brl(total)}</p>
+          <p className="text-xs text-slate-500">média de {brl(Math.round(total / 12))}/mês</p>
+        </Card>
+        <Card>
+          <p className="text-xs text-slate-500">Mensalidade p/ empatar</p>
+          <p className="text-xl font-bold tabular-nums">{active ? brl(fee) : "—"}</p>
+          <p className="text-xs text-slate-500">{active} atletas ativos</p>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200 p-1 text-xs font-semibold dark:bg-white/10">
+        {ADHERENCE.map((a) => (
+          <button key={a.value} onClick={() => setAdherence(a.value)} className={cx("rounded-lg py-2", adherence === a.value && "bg-white shadow dark:bg-navy-900")}>
+            {a.label}
+          </button>
+        ))}
+      </div>
+
+      <Card>
+        <Title>Mês a mês</Title>
+        <div className="flex h-32 items-end gap-1">
+          {byMonth.map((v, i) => (
+            <div key={i} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+              <div
+                title={`${MONTHS[i]}: ${brl(v)}`}
+                className="w-full rounded-t bg-navy-700 dark:bg-gold-400"
+                style={{ height: `${(v / peak) * 100}%`, minHeight: v ? 2 : 0 }}
+              />
+              <span className="text-[10px] text-slate-500">{MONTHS[i]![0]}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="overflow-hidden p-0">
+        <div className="p-4 pb-2">
+          <Title>Por item</Title>
+        </div>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-slate-500">
+              <th className="px-4 py-1 text-left font-medium">Item</th>
+              <th className="px-2 py-1 text-right font-medium">2025</th>
+              <th className="px-2 py-1 text-right font-medium">2026*</th>
+              <th className="px-4 py-1 text-right font-medium">{FORECAST_YEAR}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {FORECAST_2027.map((l) => (
+              <tr key={l.label} className="border-t border-slate-100 align-top dark:border-white/5">
+                <td className="px-4 py-2">
+                  <p className="font-medium">{l.label}</p>
+                  <p className="text-xs text-slate-500">{l.basis}</p>
+                </td>
+                <td className="px-2 py-2 text-right text-slate-500 tabular-nums">{brl(l.actual2025Cents)}</td>
+                <td className="px-2 py-2 text-right text-slate-500 tabular-nums">{brl(l.actual2026Cents)}</td>
+                <td className="px-4 py-2 text-right font-semibold tabular-nums">{brl(lineTotal(l))}</td>
+              </tr>
+            ))}
+            <tr className="border-t border-slate-200 font-bold dark:border-white/10">
+              <td className="px-4 py-2">Total</td>
+              <td className="px-2 py-2 text-right tabular-nums">{brl(total2025)}</td>
+              <td className="px-2 py-2 text-right tabular-nums">{brl(total2026)}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{brl(total)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="p-4 pt-2 text-xs text-slate-500">
+          Fonte: planilha financeira do time (Caixa 2025 e Caixa 2026). *2026 registrado até julho. Em 2025 a LAAUSP
+          repassou R$ 4.400, que bancaram material e campeonato.
+        </p>
+      </Card>
+    </>
+  );
+}
+
 function CashBook({ me }: { me: Me }) {
   const list = useApi<LedgerRow[]>("/ledger");
   const [adding, setAdding] = useState(false);
@@ -177,6 +278,7 @@ function CashBook({ me }: { me: Me }) {
                 <p className="text-xs text-slate-500">
                   {CATEGORY_LABEL[r.category] ?? r.category}
                   {r.source === "picpay" && " · PicPay"}
+                  {r.source === "planilha" && " · Planilha"}
                 </p>
               </div>
               <span className={cx("shrink-0 text-sm font-semibold tabular-nums", r.kind === "entrada" ? "text-emerald-700 dark:text-emerald-400" : "text-red-600")}>
