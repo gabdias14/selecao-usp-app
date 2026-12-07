@@ -3,6 +3,7 @@ import { api, useApi, type Me, type Role } from "../api.ts";
 import { brl, fmtDate, toCents } from "../format.ts";
 import { CATEGORY_LABEL, LEDGER_CATEGORIES, type LedgerCategory } from "../../../shared/constants.ts";
 import { Button, Card, cx, ErrorText, Input, Select, Spinner, Title } from "../components/ui.tsx";
+import { PushCard } from "../components/PushCard.tsx";
 
 interface Settings {
   teamName: string;
@@ -30,6 +31,7 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
   return (
     <>
       <Profile me={me} onLogout={onLogout} />
+      <PushCard />
       {admin && (
         <>
           <SettingsForm />

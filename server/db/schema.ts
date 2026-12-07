@@ -26,6 +26,8 @@ export const users = pgTable("users", {
   /** Nome como aparece no extrato do banco, para casar o Pix recebido com o atleta. */
   bankName: text("bank_name"),
   phone: text("phone"),
+  /** Identificador da conta Google ("sub"), para quem entra com o Google. */
+  googleSub: text("google_sub").unique(),
   active: boolean("active").notNull().default(true),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
@@ -63,6 +65,8 @@ export const trainings = pgTable(
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     /** Quem leva os coletes para lavar depois deste treino. */
     vestWasherId: integer("vest_washer_id").references(() => users.id, { onDelete: "set null" }),
+    /** Quando o lembrete de pós-treino foi enviado (para não mandar duas vezes). */
+    postReminderSentAt: ts("post_reminder_sent_at"),
   },
   (t) => [index("trainings_starts_at_idx").on(t.startsAt)],
 );
@@ -185,3 +189,29 @@ export const remindersSent = pgTable(
   },
   (t) => [primaryKey({ columns: [t.chargeId, t.stage] })],
 );
+
+/** Celulares/navegadores que aceitaram receber notificação push. Um atleta pode ter vários. */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/**
+ * Chaves VAPID do Web Push, geradas sozinhas no primeiro uso.
+ * Ficam fora de `settings` porque `/api/settings` é visível para todo o time.
+ */
+export const pushKeys = pgTable("push_keys", {
+  id: smallint("id").primaryKey().default(1),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+});

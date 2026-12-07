@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, useApi, type ChargeStatus, type Me } from "../api.ts";
 import { navigate } from "../router.ts";
-import { brl, firstName, fmtDate, MONTHS, toCents } from "../format.ts";
+import { brl, fullName, fmtDate, MONTHS, toCents } from "../format.ts";
 import { CATEGORY_LABEL, LEDGER_CATEGORIES, type LedgerCategory } from "../../../shared/constants.ts";
 import { Button, Card, cx, Empty, ErrorText, Input, Select, Spinner, StatusDot, Title } from "../components/ui.tsx";
 import { breakEvenFee, FORECAST_2027, FORECAST_YEAR, lineTotal, sumMonths } from "../../../shared/forecast.ts";
@@ -95,8 +95,8 @@ function Fees() {
               {people.map((a) => (
                 <tr key={a.id} className="border-t border-slate-100 dark:border-white/5">
                   <td className="sticky left-0 bg-white px-3 py-2 dark:bg-navy-900">
-                    <button className="max-w-28 truncate text-left font-medium hover:underline" onClick={() => navigate(`/atletas/${a.id}`)}>
-                      {firstName(a.name, a.nickname)}
+                    <button className="max-w-48 truncate text-left font-medium hover:underline" title={fullName(a.name, a.nickname)} onClick={() => navigate(`/atletas/${a.id}`)}>
+                      {fullName(a.name, a.nickname)}
                     </button>
                   </td>
                   {MONTHS.map((_, i) => (
@@ -274,7 +274,7 @@ function CashBook({ me }: { me: Me }) {
             <li key={r.id} className="flex items-center gap-3 py-2">
               <span className="w-11 shrink-0 text-xs text-slate-500 tabular-nums">{fmtDate(r.date)}</span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{r.userName ? `${r.description} · ${r.userName.split(" ")[0]}` : r.description}</p>
+                <p className="truncate text-sm font-medium">{r.userName ? `${r.description} · ${r.userName}` : r.description}</p>
                 <p className="text-xs text-slate-500">
                   {CATEGORY_LABEL[r.category] ?? r.category}
                   {r.source === "picpay" && " · PicPay"}

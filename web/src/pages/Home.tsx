@@ -7,6 +7,7 @@ import { Button, Card, Empty, Spinner, StatusBadge, Title } from "../components/
 import { AttendanceButtons } from "../components/Attendance.tsx";
 import { CheckinForm } from "../components/Checkin.tsx";
 import { PixBox } from "../components/PixBox.tsx";
+import { PushBanner } from "../components/PushCard.tsx";
 
 export type MyFinance = Account & { pix: string | null; pixKey: string; today: string };
 interface Detail {
@@ -34,6 +35,8 @@ export function Home({ me }: { me: Me }) {
   return (
     <>
       <h1 className="text-xl font-bold">Fala, {me.nickname || me.name.split(" ")[0]}!</h1>
+
+      <PushBanner />
 
       {fin.data && fin.data.owedCents > 0 && <PayCard fin={fin.data} onChange={fin.reload} />}
 
@@ -78,7 +81,7 @@ export function Home({ me }: { me: Me }) {
                   {next.vestWasherId === me.id
                     ? "Você leva os coletes para lavar"
                     : next.vestWasherName
-                      ? `Coletes: ${next.vestWasherName.split(" ")[0]}`
+                      ? `Coletes: ${next.vestWasherName}`
                       : "Coletes: ninguém escalado ainda"}
                 </p>
               )}

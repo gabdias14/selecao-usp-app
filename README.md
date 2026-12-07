@@ -1,4 +1,4 @@
-# Seleção USP — app do time
+# HM Seleção USP — app do time
 
 Um app só para todo o time da Seleção USP:
 
@@ -17,6 +17,13 @@ Um app só para todo o time da Seleção USP:
 - **Mensalidade:** gerada automaticamente todo mês para cada atleta ativo. O atleta vê quanto deve, paga com Pix (QR code ou copia e cola, com o valor certo) e toca em "Já paguei". A tesouraria confirma.
 - **Cobrança automática:** o app avisa 3 dias antes, no dia do vencimento, 1 dia depois e toda semana enquanto estiver atrasado. O aviso aparece no app e, se o Resend estiver configurado, vai por e-mail. A comissão também tem o botão "Cobrar no WhatsApp".
 - **Transparência:** qualquer atleta logado vê a grade de mensalidades do time, o caixa (entradas e saídas) e o saldo.
+- **Notificações push:** o celular avisa, mesmo com o app fechado, quando:
+  - um treino, jogo ou compromisso é marcado ou cancelado;
+  - alguém te escala para levar os coletes;
+  - passaram 2h do treino ou jogo em que você disse "Vou" e você ainda não respondeu o pós-treino;
+  - a mensalidade vai vencer, vence hoje ou está atrasada (só entre 9h e 21h).
+
+  Cada um ativa em **Perfil → Notificações**. No Android funciona no Chrome. No iPhone, só com o app instalado pelo Safari (**Compartilhar → Adicionar à Tela de Início**) e iOS 16.4+. As chaves do Web Push (VAPID) são geradas sozinhas e guardadas no banco; para fixá-las, defina `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY`.
 - **Importar PicPay:** a tesouraria sobe o CSV do extrato do PicPay e escolhe linha por linha o que entra no caixa. O app não importa a mesma linha duas vezes.
 
 ## Como o dinheiro é calculado
@@ -39,7 +46,7 @@ Papéis:
 | Backend | Node 22+ · Hono · Drizzle ORM | Leve, tipado, um processo só |
 | Banco | PostgreSQL (Railway) · PGlite no dev | Mesmo SQL nos dois; zero instalação local |
 | Front | React 19 · Vite · Tailwind v4 · PWA | Instala na tela do celular como app |
-| Deploy | Railway: 1 serviço web + Postgres | O mesmo processo serve a API e o front e roda a cobrança a cada 6h |
+| Deploy | Railway: 1 serviço web + Postgres | O mesmo processo serve a API e o front e roda a rotina de avisos de hora em hora |
 
 ## Rodar localmente
 
@@ -63,10 +70,22 @@ Antes de subir mudanças, rode `npm run check` (lint, typecheck, testes e build)
    - `NODE_ENV` = `production`
    - `APP_URL` = a URL pública (depois do passo 4)
    - opcional: `RESEND_API_KEY` e `EMAIL_FROM` para a cobrança por e-mail
+   - opcional: `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` para o botão "Entrar com Google" (veja abaixo)
 4. Em **Settings → Networking → Generate Domain**.
 5. O `railway.json` já define o build (`npm run build`), o start (`npm start`) e o healthcheck (`/api/health`). As migrations rodam sozinhas no boot.
 
 Depois do primeiro deploy, crie sua conta primeiro (você vira tesoureiro). Em **Perfil**, cadastre a chave Pix e a mensalidade padrão, e então mande o link e o código para o time.
+
+## Login com Google
+
+1. Em [console.cloud.google.com](https://console.cloud.google.com), crie um projeto.
+2. **APIs e serviços → Tela de permissão OAuth**: tipo **Externo**, preencha nome do app e e-mail, e publique (**Publicar app**).
+3. **APIs e serviços → Credenciais → Criar credenciais → ID do cliente OAuth**:
+   - tipo **Aplicativo da Web**;
+   - em **URIs de redirecionamento autorizados**, coloque `https://SEU-DOMINIO/api/auth/google/callback`, o mesmo domínio da `APP_URL`.
+4. Copie o **ID do cliente** e a **Chave secreta** para `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no Railway.
+
+Quem entra com Google pela primeira vez digita o código do time para criar a conta. Quem já tinha conta com o mesmo e-mail entra direto, e a senha continua valendo.
 
 ## Importar o extrato do PicPay
 
@@ -81,5 +100,4 @@ Para o app reconhecer o atleta sozinho, preencha o **nome no extrato do banco** 
 ## Próximos passos
 
 - Confirmação automática do Pix via webhook (Mercado Pago ou Asaas), sem a tesouraria conferir na mão
-- Notificação push no celular (o PWA já está pronto para isso)
 - Gráfico de carga de treino por atleta ao longo das semanas (esforço × presença)

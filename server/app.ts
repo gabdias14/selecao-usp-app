@@ -1,17 +1,20 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Context } from "hono";
 import type { Db } from "./db/client.ts";
-import { assetMoves, assets, attendance, charges, checkins, ledger, settings, trainings, users } from "./db/schema.ts";
+import { assetMoves, assets, attendance, charges, checkins, ledger, pushSubscriptions, settings, trainings, users } from "./db/schema.ts";
+import { getVapidKeys, inBackground, notifyTeam, notifyUsers, whenLabel } from "./push.ts";
 import { suggestWasher, type WasherStat } from "../shared/vests.ts";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { authorizeUrl, googleConfigured, googleDeps, newState, openPending, redirectUri, sealPending } from "./google.ts";
 import { endSession, hashPassword, requireAdmin, requireUser, startSession, verifyPassword, type AppEnv } from "./auth.ts";
 import { accountFor, accountsForAll, generateMonthlyCharges, getSettings } from "./billing.ts";
 import { classifyTransaction, parsePicPayCsv } from "./importers/picpay.ts";
 import { classifySheetRow, parsePlanilhaCsv } from "./importers/planilha.ts";
 import { runDaily } from "./jobs/daily.ts";
-import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_KINDS, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
+import { ASSET_CATEGORIES, ASSET_STATUS, ATTENDANCE, EVENT_EMOJI, EVENT_KINDS, EVENT_LABEL, FEELINGS, LEDGER_CATEGORIES } from "../shared/constants.ts";
 import { pixPayload } from "../shared/pix.ts";
 import { todayInSaoPaulo } from "../shared/billing.ts";
 
@@ -92,21 +95,85 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       }),
     );
     if (data.inviteCode.trim() !== inviteCode) throw new HTTPException(403, { message: "Código do time incorreto" });
+    const userId = await createUser({ name: data.name, email: data.email, passwordHash: await hashPassword(data.password) });
+    await startSession(c, db, userId);
+    return c.json({ ok: true }, 201);
+  });
+
+  /** Cria a conta (o primeiro cadastro vira tesoureiro) e já gera a mensalidade do mês. */
+  async function createUser(values: { name: string; email: string; passwordHash: string; googleSub?: string }) {
     const [{ count }] = (await db.select({ count: sql<number>`count(*)::int` }).from(users)) as [{ count: number }];
     const [user] = await db
       .insert(users)
-      .values({
-        name: data.name,
-        email: data.email,
-        passwordHash: await hashPassword(data.password),
-        // Quem cria o time é o primeiro tesoureiro.
-        role: Number(count) === 0 ? "tesoureiro" : "atleta",
-      })
+      .values({ ...values, role: Number(count) === 0 ? "tesoureiro" : "atleta" })
       .onConflictDoNothing()
       .returning({ id: users.id });
     if (!user) throw new HTTPException(409, { message: "Esse e-mail já tem conta" });
     await generateMonthlyCharges(db);
-    await startSession(c, db, user.id);
+    return user.id;
+  }
+
+  // ---------- Login com Google ----------
+  app.get("/api/auth/config", (c) => c.json({ google: googleConfigured() }));
+
+  app.get("/api/auth/google", (c) => {
+    if (!googleConfigured()) return c.redirect("/?erro=google-off");
+    const state = newState();
+    setCookie(c, "g_state", state, { httpOnly: true, sameSite: "Lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 600 });
+    return c.redirect(authorizeUrl(redirectUri(c), state));
+  });
+
+  app.get("/api/auth/google/callback", async (c) => {
+    const { code, state } = c.req.query();
+    const expected = getCookie(c, "g_state");
+    deleteCookie(c, "g_state", { path: "/" });
+    if (!googleConfigured() || !code || !state || state !== expected) return c.redirect("/?erro=google");
+    let profile;
+    try {
+      profile = await googleDeps.exchange(code, redirectUri(c));
+    } catch (err) {
+      console.error("login com Google falhou", err);
+      return c.redirect("/?erro=google");
+    }
+    // Já tem conta: pela conta Google ou pelo mesmo e-mail (aí liga as duas).
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.googleSub, profile.sub), eq(users.email, profile.email)))
+      .orderBy(sql`${users.googleSub} = ${profile.sub} desc nulls last`)
+      .limit(1);
+    if (user) {
+      if (!user.active) return c.redirect("/?erro=inativo");
+      if (user.googleSub !== profile.sub) await db.update(users).set({ googleSub: profile.sub }).where(eq(users.id, user.id));
+      await startSession(c, db, user.id);
+      return c.redirect("/");
+    }
+    // Primeira vez: falta o código do time.
+    setCookie(c, "g_pending", sealPending(profile), {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 900,
+    });
+    return c.redirect("/?google=cadastro");
+  });
+
+  app.get("/api/auth/google/pending", (c) => {
+    const p = openPending(getCookie(c, "g_pending"));
+    if (!p) return c.json({ error: "Entre com o Google de novo" }, 404);
+    return c.json({ name: p.name, email: p.email });
+  });
+
+  app.post("/api/auth/google/register", async (c) => {
+    const data = await body(c, z.object({ name: z.string().trim().min(2), inviteCode: z.string() }));
+    const p = openPending(getCookie(c, "g_pending"));
+    if (!p) throw new HTTPException(400, { message: "O tempo acabou. Toque em Entrar com Google de novo." });
+    if (data.inviteCode.trim() !== inviteCode) throw new HTTPException(403, { message: "Código do time incorreto" });
+    // Senha impossível: a conta entra só pelo Google (verifyPassword recusa esse formato).
+    const userId = await createUser({ name: data.name, email: p.email, passwordHash: "google", googleSub: p.sub });
+    deleteCookie(c, "g_pending", { path: "/" });
+    await startSession(c, db, userId);
     return c.json({ ok: true }, 201);
   });
 
@@ -129,6 +196,43 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
   app.use("/api/*", requireUser);
 
   app.get("/api/me", (c) => c.json(c.get("user")));
+
+  // ---------- Notificações push ----------
+  app.get("/api/push/key", async (c) => c.json({ publicKey: (await getVapidKeys(db)).publicKey }));
+
+  app.post("/api/push/subscribe", async (c) => {
+    const sub = await body(
+      c,
+      z.object({
+        endpoint: z.url().max(2000),
+        keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+      }),
+    );
+    const values = { userId: c.get("user").id, p256dh: sub.keys.p256dh, auth: sub.keys.auth };
+    await db
+      .insert(pushSubscriptions)
+      .values({ endpoint: sub.endpoint, ...values })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post("/api/push/unsubscribe", async (c) => {
+    const { endpoint } = await body(c, z.object({ endpoint: z.string() }));
+    await db
+      .delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, c.get("user").id)));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/push/test", async (c) => {
+    const delivered = await notifyUsers(db, [c.get("user").id], {
+      title: "Notificações ativadas ✅",
+      body: "É assim que os avisos do time vão chegar no seu celular.",
+      url: "/perfil",
+      tag: "teste",
+    });
+    return c.json({ delivered });
+  });
 
   // ---------- Treinos ----------
   app.get("/api/trainings", async (c) => {
@@ -184,6 +288,21 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       createdBy: c.get("user").id,
     }));
     const created = await db.insert(trainings).values(rows).returning({ id: trainings.id });
+    const who = c.get("user");
+    const what = data.kind === "jogo" && data.title ? `Jogo ${data.title}` : data.title || EVENT_LABEL[data.kind];
+    const repeat = data.repeatWeeks > 1 ? ` · toda semana (${data.repeatWeeks}x)` : "";
+    inBackground(
+      notifyTeam(
+        db,
+        {
+          title: `${EVENT_EMOJI[data.kind]} ${what} marcado`,
+          body: `${whenLabel(first)} · ${data.location}${repeat}\nMarcado por ${who.name}. Vai?`,
+          url: `/treinos/${created[0]!.id}`,
+          tag: `evento-${created[0]!.id}`,
+        },
+        who.id,
+      ),
+    );
     return c.json(created, 201);
   });
 
@@ -206,6 +325,21 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       }),
     );
     await db.update(trainings).set(data).where(eq(trainings.id, id));
+    if (data.cancelled && !training.cancelled) {
+      const what = training.kind === "jogo" && training.title ? `Jogo ${training.title}` : training.title || EVENT_LABEL[training.kind];
+      inBackground(
+        notifyTeam(
+          db,
+          {
+            title: `❌ ${what} cancelado`,
+            body: `${whenLabel(training.startsAt)} · ${training.location}`,
+            url: `/treinos/${id}`,
+            tag: `evento-${id}`,
+          },
+          user.id,
+        ),
+      );
+    }
     return c.json({ ok: true });
   });
 
@@ -268,6 +402,17 @@ export function createApp(db: Db, opts: { inviteCode?: string } = {}) {
       throw new HTTPException(403, { message: "Você pode se escalar; para escalar outra pessoa, fale com a comissão" });
     }
     await db.update(trainings).set({ vestWasherId: userId }).where(eq(trainings.id, id));
+    // Avisa quem foi escalado por outra pessoa (quem se ofereceu já sabe).
+    if (userId && userId !== me.id && userId !== training.vestWasherId) {
+      inBackground(
+        notifyUsers(db, [userId], {
+          title: "🦺 Você leva os coletes",
+          body: `${me.name} te escalou para lavar os coletes do ${EVENT_LABEL[training.kind].toLowerCase()} de ${whenLabel(training.startsAt)}.`,
+          url: `/treinos/${id}`,
+          tag: `coletes-${id}`,
+        }),
+      );
+    }
     return c.json({ ok: true });
   });
 

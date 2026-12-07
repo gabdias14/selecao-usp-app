@@ -22,4 +22,4 @@ const tick = () =>
     .then((r) => console.log("cobrança automática", r))
     .catch((e) => console.error("cobrança automática falhou", e));
 void tick();
-setInterval(tick, 6 * 3600_000);
+setInterval(tick, 3600_000); // de hora em hora: cobrança (só 9h–21h) e lembrete de pós-treino
